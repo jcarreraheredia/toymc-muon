@@ -1,0 +1,84 @@
+# Variante con tiles en lugar de barras.
+# Cada capa es una cuadrícula de 3x3 tiles de 10x10x1 cm^3.
+#
+#   python -m muontoy run --config configs/tiles.yaml
+
+run:
+  seed: 777
+  n_events: 3000
+  output_dir: results/tiles
+
+source:
+  kind: cosmic
+  flux_vertical: 70.0
+  cos_power: 2.0
+  energy_model: power_law
+  e_min_gev: 1.0
+  e_max_gev: 100.0
+  energy_alpha: 2.7
+  area_cm: [50.0, 50.0]
+  distance_cm: 60.0
+  beam_energy_gev: 4.0
+  beam_sigma_energy_gev: 0.0
+  beam_direction: [0.0, 0.0, -1.0]
+  beam_sigma_xy_cm: 0.0
+
+detector:
+  material: EJ200
+  layers:
+    - name: T1
+      z_cm: 0.0
+      kind: tiles
+      grid: [3, 3]
+      tile_size_cm: [10.0, 10.0]
+      thickness_cm: 1.0
+      pitch_cm: [10.2, 10.2]
+      sipm: face
+
+    - name: T2
+      z_cm: 10.0
+      kind: tiles
+      grid: [3, 3]
+      tile_size_cm: [10.0, 10.0]
+      thickness_cm: 1.0
+      pitch_cm: [10.2, 10.2]
+      sipm: face
+
+    - name: T3
+      z_cm: 20.0
+      kind: tiles
+      grid: [3, 3]
+      tile_size_cm: [10.0, 10.0]
+      thickness_cm: 1.0
+      pitch_cm: [10.2, 10.2]
+      sipm: face
+
+    - name: T4
+      z_cm: 30.0
+      kind: tiles
+      grid: [3, 3]
+      tile_size_cm: [10.0, 10.0]
+      thickness_cm: 1.0
+      pitch_cm: [10.2, 10.2]
+      sipm: face
+
+light:
+  coupling_efficiency: 0.10
+
+sipm:
+  pde: 0.40
+  gain: 1000000.0
+  microcells: 22000
+  dcr_hz: 100000.0
+  crosstalk: 0.10
+  integration_window_ns: 100.0
+  sigma_time_ns: 0.10
+
+energy_loss:
+  model: constant
+  straggling_fraction: 0.10
+
+trigger:
+  min_layers: 3
+  threshold_pe: 10.0
+  window_ns: 20.0
