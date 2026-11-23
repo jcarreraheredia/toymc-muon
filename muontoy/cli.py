@@ -1,0 +1,414 @@
+"""Interfaz de línea de comandos de muontoy."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+# En Windows la consola puede usar una codificación distinta a UTF-8.
+# Esto evita que los acentos se vean como caracteres raros al imprimir.
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
+from .config import load_config, resolve_output_dir
+from .output import save_run
+from .scan import run_scan
+from .simulate import simulate
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="muontoy",
+        description="Simulación Monte Carlo de muones en centelladores con SiPM.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    run_parser = subparsers.add_parser("run", help="Ejecutar una simulación.")
+    run_parser.add_argument(
+        "--config",
+        default="configs/default.yaml",
+        help="Archivo YAML de configuración (por defecto: configs/default.yaml).",
+    )
+    run_parser.add_argument(
+        "--events",
+        type=int,
+        default=None,
+        help="Sobrescribe run.n_events del YAML.",
+    )
+    run_parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Sobrescribe run.seed del YAML.",
+    )
+    run_parser.add_argument(
+        "--out",
+        default=None,
+        help="Carpeta de salida; sobrescribe run.output_dir.",
+    )
+    run_parser.add_argument(
+        "--no-plots",
+        action="store_true",
+        help="No generar las figuras de diagnóstico.",
+    )
+    run_parser.add_argument(
+        "--noise",
+        dest="noise_enabled",
+        action="store_true",
+        default=None,
+        help="Activa el ruido estocástico del SiPM (DCR, crosstalk, afterpulsing).",
+    )
+    run_parser.add_argument(
+        "--no-noise",
+        dest="noise_enabled",
+        action="store_false",
+        default=None,
+        help="Desactiva el ruido del SiPM (modo ideal sin ruido).",
+    )
+    run_parser.add_argument(
+        "--threshold-pe",
+        type=float,
+        default=None,
+        help="Sobrescribe trigger.threshold_pe del YAML (umbral en p.e.).",
+    )
+    run_parser.add_argument(
+        "--min-layers",
+        type=int,
+        default=None,
+        help="Sobrescribe trigger.min_layers del YAML (capas mínimas requeridas).",
+    )
+    run_parser.add_argument(
+        "--window-ns",
+        type=float,
+        default=None,
+        help="Sobrescribe trigger.window_ns del YAML (ventana de coincidencia en ns).",
+    )
+    run_parser.add_argument(
+        "--env-noise",
+        dest="env_noise_enabled",
+        action="store_true",
+        default=None,
+        help="Activa la radiación ambiental natural (gammas volcánicos).",
+    )
+    run_parser.add_argument(
+        "--no-env-noise",
+        dest="env_noise_enabled",
+        action="store_false",
+        default=None,
+        help="Desactiva la radiación ambiental natural.",
+    )
+    run_parser.add_argument(
+        "--rock-type",
+        default=None,
+        help="Tipo de roca / entorno volcánico (cotopaxi, antisana, basalt, fumarole_radon).",
+    )
+    run_parser.add_argument(
+        "--lead-shield",
+        dest="lead_shield_enabled",
+        action="store_true",
+        default=None,
+        help="Activa la placa de plomo protectora entre capas.",
+    )
+    run_parser.add_argument(
+        "--no-lead-shield",
+        dest="lead_shield_enabled",
+        action="store_false",
+        default=None,
+        help="Desactiva la placa de plomo protectora.",
+    )
+    run_parser.add_argument(
+        "--lead-thickness",
+        type=float,
+        default=None,
+        help="Grosor de la placa de plomo en cm (ej. 2.0).",
+    )
+    run_parser.add_argument(
+        "--ml-filter",
+        dest="ml_filter_enabled",
+        action="store_true",
+        default=None,
+        help="Activa el modelo de Deep Learning para supresión de fondo.",
+    )
+    run_parser.add_argument(
+        "--no-ml-filter",
+        dest="ml_filter_enabled",
+        action="store_false",
+        default=None,
+        help="Desactiva el filtro de Deep Learning.",
+    )
+    run_parser.add_argument(
+        "--ml-threshold",
+        type=float,
+        default=None,
+        help="Umbral de probabilidad P(muon) para aceptar el evento (por defecto 0.50).",
+    )
+    run_parser.add_argument(
+        "--volcano-mode",
+        dest="volcano_mode_enabled",
+        action="store_true",
+        default=None,
+        help="Activa el modo de muografía en la base del volcán (theta ~ 80°-90°).",
+    )
+    run_parser.add_argument(
+        "--no-volcano-mode",
+        dest="volcano_mode_enabled",
+        action="store_false",
+        default=None,
+        help="Desactiva el modo de muografía volcánica.",
+    )
+    run_parser.add_argument(
+        "--tilt-deg",
+        type=float,
+        default=None,
+        help="Inclinación topográfica del telescopio en grados (+5° a +15°).",
+    )
+    run_parser.add_argument(
+        "--rock-path-m",
+        type=float,
+        default=None,
+        help="Espesor de roca atravesado en metros (ej. 800 o 2500).",
+    )
+    run_parser.add_argument(
+        "--tof-filter",
+        dest="tof_filter_enabled",
+        action="store_true",
+        default=None,
+        help="Activa el filtro de Tiempo de Vuelo (ToF) con SiPM Fast Output.",
+    )
+    run_parser.add_argument(
+        "--no-tof-filter",
+        dest="tof_filter_enabled",
+        action="store_false",
+        default=None,
+        help="Desactiva el filtro de Tiempo de Vuelo (ToF).",
+    )
+    run_parser.add_argument(
+        "--fast-output-ps",
+        type=float,
+        default=None,
+        help="Resolución temporal del Fast Output en picosegundos (por defecto 300 ps).",
+    )
+    run_parser.add_argument(
+        "--landau",
+        dest="use_landau",
+        action="store_true",
+        default=False,
+        help="Activa el modelo de pérdida de energía de Landau (fluctuaciones asimétricas y cola delta).",
+    )
+    run_parser.add_argument(
+        "--energy-loss-model",
+        choices=["constant", "gaussian", "landau"],
+        default=None,
+        help="Modelo de pérdida de energía: constant, gaussian o landau.",
+    )
+
+    scan_parser = subparsers.add_parser(
+        "scan", help="Barrer un parámetro y comparar eficiencia y tasa."
+    )
+    scan_parser.add_argument(
+        "--config",
+        default="configs/default.yaml",
+        help="Archivo YAML de configuración (por defecto: configs/default.yaml).",
+    )
+    scan_parser.add_argument(
+        "--param",
+        required=True,
+        help="Parámetro a variar (pitch_cm, count, width_cm, layer_gap, threshold_pe, cos_power).",
+    )
+    scan_parser.add_argument(
+        "--values",
+        required=True,
+        help="Valores separados por coma (ej. '5.0,5.2,5.5,6.0').",
+    )
+    scan_parser.add_argument(
+        "--events",
+        type=int,
+        default=2000,
+        help="Número de eventos por punto del barrido.",
+    )
+    scan_parser.add_argument(
+        "--seed",
+        type=int,
+        default=12345,
+        help="Semilla fija para la comparación.",
+    )
+    scan_parser.add_argument(
+        "--out",
+        default="results/scan",
+        help="Carpeta de salida para el reporte y gráfica.",
+    )
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "scan":
+        config = load_config(Path(args.config))
+        raw_vals = [v.strip() for v in args.values.split(",") if v.strip()]
+        values = [float(v) for v in raw_vals]
+        out_dir = Path(args.out)
+
+        print(f"\nIniciando barrido de '{args.param}' con {len(values)} puntos ({args.events} eventos/punto)...")
+        scan_data = run_scan(
+            config,
+            param_name=args.param,
+            values=values,
+            n_events=args.events,
+            seed=args.seed,
+            output_dir=out_dir,
+        )
+
+        print(f"\nResultados del barrido: {args.param}")
+        print("-" * 75)
+        print(f"{'Valor':<10} {'Triggers':<12} {'Efic. Global':<18} {'Tasa [Hz]':<20} {'Res. Angular':<12}")
+        print("-" * 75)
+        for r in scan_data["results"]:
+            val_str = f"{r['param_value']:g}"
+            trig_str = f"{r['n_triggered']} / {args.events}"
+            eff = r["overall_efficiency"]
+            eff_err = r["overall_efficiency_err"]
+            eff_str = f"{eff:.1%} ± {eff_err:.1%}" if eff is not None else "n/a"
+            rate = r["weighted_rate_hz"]
+            rate_err = r["rate_uncertainty_hz"]
+            rate_str = f"{rate:.3f} ± {rate_err:.3f} Hz" if rate is not None else "n/a"
+            res = r["mean_angular_resolution_deg"]
+            res_str = f"{res:.2f}°" if res is not None else "n/a"
+            print(f"{val_str:<10} {trig_str:<12} {eff_str:<18} {rate_str:<20} {res_str:<12}")
+        print("-" * 75)
+        print(f"Reporte y gráfica guardados en: {out_dir}\n")
+        return 0
+
+    if args.command != "run":
+        parser.error(f"Comando desconocido: {args.command}")
+
+    config_path = Path(args.config)
+    config = load_config(config_path)
+    output_dir = resolve_output_dir(config, args.out)
+
+    # Sobrescrituras opcionales desde la línea de comandos
+    if args.noise_enabled is not None:
+        config["sipm"]["noise_enabled"] = bool(args.noise_enabled)
+    if args.threshold_pe is not None:
+        config["trigger"]["threshold_pe"] = float(args.threshold_pe)
+    if args.min_layers is not None:
+        config["trigger"]["min_layers"] = int(args.min_layers)
+    if args.window_ns is not None:
+        config["trigger"]["window_ns"] = float(args.window_ns)
+    if args.env_noise_enabled is not None:
+        config.setdefault("environmental_background", {})["enabled"] = bool(args.env_noise_enabled)
+    if args.rock_type is not None:
+        config.setdefault("environmental_background", {})["environment"] = str(args.rock_type)
+    if args.lead_shield_enabled is not None:
+        config.setdefault("lead_shield", {})["enabled"] = bool(args.lead_shield_enabled)
+    if args.lead_thickness is not None:
+        config.setdefault("lead_shield", {})["thickness_cm"] = float(args.lead_thickness)
+    if args.ml_filter_enabled is not None:
+        config.setdefault("ml_filter", {})["enabled"] = bool(args.ml_filter_enabled)
+    if args.ml_threshold is not None:
+        config.setdefault("ml_filter", {})["threshold"] = float(args.ml_threshold)
+    if args.volcano_mode_enabled is not None:
+        config.setdefault("volcano_mode", {})["enabled"] = bool(args.volcano_mode_enabled)
+    if args.tilt_deg is not None:
+        config.setdefault("volcano_mode", {})["tilt_deg"] = float(args.tilt_deg)
+    if args.rock_path_m is not None:
+        config.setdefault("volcano_mode", {})["rock_path_m"] = float(args.rock_path_m)
+    if args.tof_filter_enabled is not None:
+        config.setdefault("volcano_mode", {})["tof_filter"] = bool(args.tof_filter_enabled)
+    if args.fast_output_ps is not None:
+        config.setdefault("volcano_mode", {})["fast_output_ps"] = float(args.fast_output_ps)
+    if args.energy_loss_model is not None:
+        config.setdefault("energy_loss", {})["model"] = str(args.energy_loss_model)
+    elif args.use_landau:
+        config.setdefault("energy_loss", {})["model"] = "landau"
+
+    result = simulate(
+        config,
+        n_events=args.events,
+        seed=args.seed,
+        show_progress=True,
+    )
+    save_run(result, output_dir, make_plots=not args.no_plots)
+
+    summary = result["summary"]
+    efficiency = summary["trigger_efficiency"]
+    eff_err = summary.get("trigger_efficiency_uncertainty")
+    overall_eff = summary.get("overall_efficiency")
+    overall_eff_err = summary.get("overall_efficiency_uncertainty")
+
+    if efficiency is not None:
+        eff_err_str = f" ± {eff_err:.1%}" if eff_err is not None else ""
+        efficiency_text = f"{efficiency:.1%}{eff_err_str}"
+    else:
+        efficiency_text = "n/a"
+
+    if overall_eff is not None:
+        overall_err_str = f" ± {overall_eff_err:.1%}" if overall_eff_err is not None else ""
+        overall_text = f"{overall_eff:.1%}{overall_err_str}"
+    else:
+        overall_text = "n/a"
+
+    rate = summary.get("weighted_rate_hz")
+    rate_err = summary.get("rate_uncertainty_hz")
+    if rate is not None:
+        rate_err_str = f" ± {rate_err:.3f}" if rate_err is not None else ""
+        rate_text = f"{rate:.3f}{rate_err_str} Hz"
+    else:
+        rate_text = "n/a"
+
+    print()
+    print("Resumen de la simulación")
+    print("------------------------")
+    noise_status = "ACTIVADO" if config["sipm"].get("noise_enabled", True) else "DESACTIVADO"
+    trig_info = f"{config['trigger']['min_layers']} capas >= {config['trigger']['threshold_pe']} p.e. ({config['trigger']['window_ns']} ns)"
+    
+    env_cfg = config.get("environmental_background", {})
+    env_status = f"ACTIVADO ({env_cfg.get('environment', 'cotopaxi').upper()})" if env_cfg.get("enabled", False) else "DESACTIVADO"
+    lead_cfg = config.get("lead_shield", {})
+    lead_status = f"ACTIVADA ({lead_cfg.get('thickness_cm', 2.0)} cm Pb @ z={lead_cfg.get('z_cm', 15.0)} cm)" if lead_cfg.get("enabled", False) else "DESACTIVADA"
+    ml_cfg = config.get("ml_filter", {})
+    ml_status = f"ACTIVADO ({ml_cfg.get('model_type', 'deep_learning')} >= {ml_cfg.get('threshold', 0.5):.2f})" if ml_cfg.get("enabled", False) else "DESACTIVADO"
+    volcano_cfg = config.get("volcano_mode", {})
+    volcano_status = f"ACTIVADO ({volcano_cfg.get('target', 'cotopaxi').upper()}, Tilt={volcano_cfg.get('tilt_deg', 10.0)}°, Roca={volcano_cfg.get('rock_path_m', 800.0):g}m)" if volcano_cfg.get("enabled", False) else "DESACTIVADO"
+
+    print(f"Ruido del SiPM:                 {noise_status}")
+    print(f"Radiación Ambiental:            {env_status}")
+    print(f"Placa de Plomo:                 {lead_status}")
+    print(f"Filtro Deep Learning:           {ml_status}")
+    print(f"Modo Muografía Volcán:          {volcano_status}")
+    if volcano_cfg.get("enabled", False):
+        tof_status = f"ACTIVADO (Fast Output {volcano_cfg.get('fast_output_ps', 300.0):g} ps)" if volcano_cfg.get("tof_filter", True) else "DESACTIVADO"
+        print(f"Filtro Tiempo de Vuelo (ToF):   {tof_status}")
+    loss_name = str(config.get("energy_loss", {}).get("model", "constant")).upper()
+    print(f"Pérdida de Energía (dE/dx):     {loss_name}")
+    print(f"Configuración de Trigger:       {trig_info}")
+    print(f"Eventos simulados:              {summary['n_events']}")
+    print(f"Centelladores / SiPM:           {summary['n_boxes']} / {summary['n_sipm']}")
+    print(f"Eventos que cruzan todas:       {summary['n_cross_all_layers']}")
+    print(f"Eventos con trigger:            {summary['n_triggered']}")
+    if summary.get("n_stopped_in_lead", 0) > 0:
+        print(f"Muones absorbidos en plomo:     {summary['n_stopped_in_lead']}")
+    if summary.get("n_rejected_by_ml", 0) > 0:
+        print(f"Eventos rechazados por ML:      {summary['n_rejected_by_ml']}")
+    if summary.get("n_absorbed_in_volcano", 0) > 0:
+        print(f"Muones absorbidos en volcán:    {summary['n_absorbed_in_volcano']} (E < {summary.get('volcano_e_min_gev', 0):.1f} GeV)")
+    if summary.get("n_rejected_by_tof", 0) > 0:
+        print(f"Muones cielo/espalda (ToF rej): {summary['n_rejected_by_tof']}")
+    print(f"Eficiencia global:              {overall_text}")
+    print(f"Eficiencia de trigger:          {efficiency_text}")
+    if rate is not None:
+        print(f"Tasa estimada de trigger:       {rate_text}")
+    if summary.get("n_tracks_reconstructed", 0) > 0:
+        n_tracks = summary["n_tracks_reconstructed"]
+        res_deg = summary.get("mean_angular_resolution_deg")
+        res_str = f"{res_deg:.2f}°" if res_deg is not None else "n/a"
+        print(f"Trazas reconstruidas:           {n_tracks} (resolución angular media: {res_str})")
+    print(f"Resultados en:                  {output_dir}")
+
+    return 0

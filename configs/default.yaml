@@ -1,0 +1,132 @@
+# Configuración base de muontoy v0.1
+# Unidades: cm, MeV, ns y GeV.
+#
+# Este archivo es el que más vas a tocar. Cambia count, width_cm, pitch_cm,
+# length_cm o z_cm y vuelve a correr:
+#   python -m muontoy run --config configs/default.yaml
+
+run:
+  seed: 12345
+  n_events: 5000
+  output_dir: results/default
+
+source:
+  kind: cosmic
+  flux_vertical: 70.0       # m^-2 sr^-1 s^-1
+  cos_power: 10.0            # I(theta) ∝ cos^n(theta)
+  energy_model: power_law
+  e_min_gev: 1.0
+  e_max_gev: 100.0
+  energy_alpha: 2.7
+  area_cm: [40.0, 40.0]     # plano horizontal donde nacen los muones
+  distance_cm: 60.0         # altura sobre la capa superior
+  beam_energy_gev: 4.0
+  beam_sigma_energy_gev: 0.0
+  beam_direction: [0.0, 0.0, -1.0]
+  beam_sigma_xy_cm: 0.0
+
+detector:
+  material: EJ200
+  layers:
+    - name: X1
+      z_cm: 0.0
+      kind: bars
+      axis: x
+      count: 5
+      thickness_cm: 1.0
+      width_cm: 5.0
+      length_cm: 25.0
+      pitch_cm: 5.2
+      sipm_ends: both
+
+    - name: Y1
+      z_cm: 10.0
+      kind: bars
+      axis: y
+      count: 5
+      thickness_cm: 1.0
+      width_cm: 5.0
+      length_cm: 25.0
+      pitch_cm: 5.2
+      sipm_ends: both
+
+    - name: X2
+      z_cm: 20.0
+      kind: bars
+      axis: x
+      count: 5
+      thickness_cm: 1.0
+      width_cm: 5.0
+      length_cm: 25.0
+      pitch_cm: 5.2
+      sipm_ends: both
+
+    - name: Y2
+      z_cm: 30.0
+      kind: bars
+      axis: y
+      count: 5
+      thickness_cm: 1.0
+      width_cm: 5.0
+      length_cm: 25.0
+      pitch_cm: 5.2
+      sipm_ends: both
+
+light:
+  coupling_efficiency: 0.10
+
+sipm:
+  # Modelo del laboratorio: onsemi C-Series MicroFC-60035-SMT-TA
+  model: MicroFC-60035
+  noise_enabled: true             # Activa/desactiva ruido estocástico (DCR, crosstalk, afterpulsing)
+  temperature_c: 21.0             # Temperatura ambiente en °C (escala DCR y Vbr)
+  pde: 0.35                       # Eficiencia de detección de fotones (@ 420 nm, ~35%)
+  gain: 3000000.0                 # Ganancia a sobrevoltaje típico (~3x10^6)
+  microcells: 18980               # Número total de microceldas (sensor de 6x6 mm, 35 µm)
+  dcr_hz: 1200000.0               # Tasa de cuentas oscuras DCR a 21°C (~1.2 MHz)
+  crosstalk: 0.12                 # Probabilidad de diafonía óptica (OCT prompt ~12%)
+  afterpulsing: 0.02              # Probabilidad de post-pulsos (Afterpulsing ~2%)
+  integration_window_ns: 100.0    # Ventana de integración de carga
+  sigma_time_ns: 0.10             # Jitter temporal del sensor / electrónica
+  simulate_unhit_noise: true      # Simula DCR en canales no impactados por el muón
+
+energy_loss:
+  model: landau                   # Modelos: landau (fluctuaciones asimétricas reales con cola delta), constant o gaussian
+  straggling_fraction: 0.10       # Fracción de dispersión / escala xi relativa al depósito medio
+
+trigger:
+  min_layers: 3                   # Capas mínimas en coincidencia (ej. 3 de 4, o 4 de 4)
+  threshold_pe: 10.0              # Umbral de discriminación por canal en fotoelectrones
+  window_ns: 20.0                 # Ventana temporal de coincidencia en nanosegundos
+
+# Radiación natural ambiental (gammas de la roca volcánica y radón)
+# Entornos disponibles: cotopaxi, antisana, basalt, fumarole_radon, laboratory
+environmental_background:
+  enabled: true                   # Activa/desactiva la radiación ambiental
+  environment: cotopaxi           # Volcán ecuatoriano o tipo de roca
+  interaction_prob_per_cm: 0.06   # Probabilidad de dispersión Compton por cm de plástico
+
+# Placa de plomo pasiva (Lead Shield / Absorber)
+lead_shield:
+  enabled: true                   # Activa/desactiva la placa de plomo entre capas
+  thickness_cm: 2.0               # Grosor en cm (ej. 2.0 a 4.0 cm)
+  z_cm: 15.0                      # Cota Z (ubicada entre las capas medias Y1 y X2)
+
+# Modelo de Deep Learning para supresión de fondo (Galgóczi et al., 2024)
+ml_filter:
+  enabled: true                   # Activa/desactiva el filtro de Deep Learning
+  threshold: 0.50                 # Probabilidad mínima P(muon) para aceptar la traza
+  model_type: deep_learning       # Arquitectura: deep_learning (PyTorch DNN)
+
+# Muografía en la Base del Volcán (ángulos casi horizontales theta ~ 80°-90°)
+volcano_mode:
+  enabled: false                  # Activa simulación de muografía en la base del volcán
+  target: cotopaxi                # Volcán objetivo (cotopaxi, antisana, etc.)
+  tilt_deg: 10.0                  # Inclinación topográfica sobre el horizonte (+5° a +15°)
+  rock_path_m: 800.0              # Espesor de roca atravesado en metros (800 m con tilt vs 2.5 km base plana)
+  rock_density_g_cm3: 2.65        # Densidad media de la roca volcánica (andesita/basalto)
+  tof_filter: true                # Filtro de Tiempo de Vuelo (ToF) para rechazar muones de cielo/espalda
+  fast_output_ps: 300.0           # Jitter temporal del SiPM Fast Output (~300 ps)
+  panel_area_m2: 1.0              # Área de cada panel detector modular en m²
+  n_panels: 1                     # Número de paneles modulares
+  exposure_months: 6.0            # Campaña de adquisición de datos en meses (6 a 12 meses)
