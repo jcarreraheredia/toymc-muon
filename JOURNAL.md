@@ -1,0 +1,83 @@
+# Development Journal — `toymc-muon` (`muontoy`)
+
+A chronological engineering log documenting the iterative design, physics modeling, coordinator feedback, and verification milestones from v0.1 to the volcanic muography simulator.
+
+---
+
+## Phase 1 — Core Monte Carlo Simulator v0.1 (`2026-10-21`)
+
+**Goal:** Build a fast, transparent, zero-Geant4 cosmic-ray muon telescope simulator in pure Python/NumPy to compare detector geometries before purchasing scintillator bars and SiPMs.
+
+**Implemented:**
+- Package skeleton (`muontoy/`), YAML configuration presets (`configs/beam.yaml`, `configs/tiles.yaml`, `configs/default.yaml`), and `scripts/run_sim.py`.
+- Material presets (`EJ200`, `BC408`) with realistic density ($1.023\text{--}1.032\text{ g/cm}^3$), light yield (10,000 ph/MeV), attenuation length, refractive index, and decay time ($2.1\text{ ns}$).
+- Exact 3D ray-box intersection (`geometry.py`, slab method) supporting crossed `X-Y-X-Y` bar layers and 2D tile arrays.
+- Inverse-CDF cosmic-ray angular sampling ($\cos^n\theta\sin\theta$) with Monte Carlo event weights, plus a monoenergetic vertical test beam.
+- Optical photon transport (`light.py`) with exponential attenuation and multinomial sharing across coupled ends.
+
+**Key Physics Investigation (`cos_power = n`):**
+- While testing `cos_power` values of 0, 2, 4, and 10 (5,000 events, seed `12345`), we observed that raising `n` increased raw trigger counts (50 → 463 traversing all layers) while lowering the integrated hemispherical flux (70.37 Hz → 6.40 Hz).
+- Multiplying acceptance by normalized flux keeps the physical trigger rate nearly flat (~0.78–1.00 Hz), confirming that geometric acceptance—not SiPM threshold—limits the counting rate.
+- **Verification:** 23 passing unit/physics tests (including a parameterized test for $E[\cos\theta] = (n+1)/(n+2)$ at $n = 1, 3, 5$).
+
+---
+
+## Phase 2 — Physics Completeness & Engineering Tools v1.0 (`2026-11-08`)
+
+**Goal:** Close every open item from the initial backlog so the simulator can produce statistically rigorous design studies.
+
+**Implemented:**
+- **Statistical uncertainties (`simulate.py`, `output.py`):** Binomial standard errors ($\sigma_p = \sqrt{p(1-p)/N}$, $\sigma_R = R_{\text{source}}\sigma_p$) saved to `summary.json`, printed in console summaries, and plotted as Poisson $\sqrt{N}$ error bars on `theta_distribution.png`.
+- **3D track reconstruction (`tracking.py`):** Independent least-squares linear fits in crossed `X-Z` and `Y-Z` planes yielding $(\theta_{\text{reco}}, \phi_{\text{reco}})$ and 3D opening-angle error $\Delta\psi$ (`angular_resolution.png`, mean **7.22°** on 5,000 events with `cos_power = 10.0`).
+- **Automated geometry sweeps (`scan.py`):** CLI command `python -m muontoy scan --param ... --values ...` generating comparison tables and `scan_<param>.png`.
+- **Analytical accidental coincidence rate (`trigger.py`):** Combinatorial rate formula $R_{\text{acc}} = \sum_{\text{comb}} M \tau^{M-1} \prod R_i$ to quantify DCR-driven false triggers.
+- **Interactive run inspection (`scripts/analyze_run.py`):** Reports percentiles (10/50/90%), energy deposits, photon counts, and angular resolution statistics from `events.npz`.
+- **Verification:** Suite expanded from 23 to **33 passed** tests. Updated Spanish technical logs (`docs/BITACORA_ES.md`, `docs/PRESENTACION_ES.md`).
+
+---
+
+## Phase 3 — Portable Ubuntu Demo Packaging (`2026-11-14`)
+
+**Goal:** Prepare a turnkey Linux deployment for a live laboratory demonstration with the research coordinator.
+
+**Implemented:**
+- `setup_ubuntu.sh`: Validates Python 3 / `venv`, creates an isolated `.venv` (PEP 668 compliant for Ubuntu 24.04), installs dependencies, and runs `pytest`.
+- `run_demo.sh`: Executes tests, a 5,000-event cosmic simulation, `analyze_run.py`, and a pitch-sweep scan (`5.0, 5.2, 5.5, 6.0 cm`) in a single command.
+- Converted shell scripts to LF line endings and wrote step-by-step Linux instructions (`docs/INSTRUCCIONES_UBUNTU_ES.md`).
+
+---
+
+## Phase 4 — Realistic Noise, Volcanic Muography & Coordinator Feedback (`2026-11-16` – `2026-11-17`)
+
+**Context:** Following the lab review, the research coordinator requested incorporating:
+1. Intrinsic noise of the actual lab photosensor (**onsemi `MicroFC-60035-SMT-TA`**),
+2. Natural environmental radiation (rock radionuclides and radon gas),
+3. Combinatorial false-coincidence analysis (e.g., muon hitting 2 layers + noise triggering the other 2), and
+4. Road-mapping toward 3D volcanic density tomography.
+
+**Implemented:**
+- **Real SiPM datasheet modeling (`muontoy/sipm.py`):** Updated parameters to `MicroFC-60035-SMT-TA` (18,980 microcells, $6\times 6\text{ mm}^2$, $35\ \mu\text{m}$, $V_{\text{br}} \approx 24.7\text{ V}$, $+21.5\text{ mV}/^\circ\text{C}$, DCR ~1.2 MHz at 21 °C halving roughly every $-10^\circ\text{C}$, ~12% optical crosstalk, ~2% afterpulsing, optional DCR on unhit channels).
+- **Environmental volcanic background (`muontoy/background.py`):** Models gamma/radon Compton interactions across presets (`cotopaxi`, `antisana`, `basalt`, `fumarole_radon`, `laboratory`).
+- **Passive lead shielding (`muontoy/shield.py`):** Configurable 2.0 cm Pb absorber plate between middle layers (`z = 15.0 cm`) attenuating low-energy gammas and soft backgrounds.
+- **Deep Learning background suppression (`muontoy/ml.py`):** PyTorch DNN classifier (`MuonDeepClassifier`) inspired by Galgóczi et al. (2024), scoring 7 track/physics features with configurable threshold ($P(\mu) \ge 0.50$).
+- **Volcanic base muography mode (`muontoy/volcano.py`):** Quasi-horizontal angles ($\theta \sim 80^\circ\text{--}90^\circ$), topographic tilt optimization ($+5^\circ$ to $+15^\circ$), rock-path opacity, and Fast-Output ToF filtering (~300 ps jitter).
+- **Reports & tests:** Added `tests/test_advanced_features.py`, `tests/test_volcano.py`, `scripts/generate_pdf_proposal.py`, `scripts/generate_executive_report.py`, and generated technical/executive PDFs in `docs/`.
+
+---
+
+## Phase 5 — Asymmetric Landau Default & Physics Manuals (`2026-11-22`)
+
+**Goal:** Enable physically accurate thin-absorber energy deposition by default and produce concise study documentation.
+
+**Implemented:**
+- Switched `configs/default.yaml` to `energy_loss.model: landau` using the Chambers–Mallows–Stuck generator (`muontoy/energy_loss.py`) with $\delta$-ray escape cutoff (MPV ~1.6–1.8 MeV, mean ~2.1 MeV per 1 cm EJ-200 bar).
+- Added `--landau` and `--no-plots` flags in `muontoy/cli.py` and config validation in `muontoy/config.py`.
+- Performance check: simulated 200 events in ~0.31 s (~630–785 evt/s) — confirmed Matplotlib PNG rendering dominates runtime for small tests, motivating `--no-plots` for large statistics runs.
+- Created `generate_documentation_pdfs.py` to produce `docs/Guia_Completa_Fisica_Muografia.pdf` and `docs/Resumen_Ejecutivo_Bullet_Points.pdf`.
+- **Verification:** Clean test run on staged repository: **`44 passed`**.
+
+---
+
+## Publication & Documentation Polish (`2026-12-26`)
+
+- Reorganized deliverables under `docs/`, removed stray archives and local temporary files, added MIT `LICENSE`, expanded `.gitignore` and `requirements.txt` (including `torch` and `reportlab`), sanitized local paths, and authored English `README.md` and `JOURNAL.md`.
