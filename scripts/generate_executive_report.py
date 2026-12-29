@@ -247,9 +247,9 @@ def build_pdf(filename="Informe_Ejecutivo_Muografia_Lab.pdf"):
     refs = [
         "&bull; <b>Datasheet SiPM MicroFC-60035 (Onsemi):</b> <a href='https://www.onsemi.com/pub/Collateral/MICROC-SERIES-D.PDF' color='#2B6CB0'><u>[Descargar PDF Oficial Onsemi]</u></a>",
         "&bull; <b>Nota Técnica SensL AND9770/D (Fast Output & Temp):</b> <a href='https://www.onsemi.com/pub/Collateral/AND9770-D.PDF' color='#2B6CB0'><u>[Ver Nota Técnica]</u></a>",
-        "&bull; <b>Paper ML en Muografía (Galgóczi et al., 2024):</b> <a href='https://doi.org/10.1088/2632-2153/ad2e2f' color='#2B6CB0'><u>[Artículo en IOPscience]</u></a>",
+        "&bull; <b>Paper ML en Muografía (Galgóczi et al., 2024):</b> <a href='https://doi.org/10.1088/2632-2153/ad64a7' color='#2B6CB0'><u>[Artículo en IOPscience]</u></a>",
         "&bull; <b>Librería SimSiPM (Python/C++):</b> <a href='https://github.com/EdoPro98/SimSiPM' color='#2B6CB0'><u>[GitHub SimSiPM]</u></a> &bull; <a href='https://pypi.org/project/SiPM/' color='#2B6CB0'><u>[PyPI]</u></a>",
-        "&bull; <b>Paper de Radiografía Volcánica (Tanaka et al.):</b> <a href='https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4108846/' color='#2B6CB0'><u>[Artículo PMC]</u></a>"
+        "&bull; <b>Papers de Radiografía Volcánica (Tanaka et al., 2014 / 2023):</b> <a href='https://doi.org/10.1038/ncomms4381' color='#2B6CB0'><u>[Nature Comm. 2014]</u></a> &bull; <a href='https://doi.org/10.1038/s43586-023-00270-7' color='#2B6CB0'><u>[Nature Reviews 2023]</u></a>"
     ]
     for ref in refs:
         story.append(Paragraph(ref, bullet))
