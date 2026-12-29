@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import random
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from muontoy.ui_plots import (
     ACCENT_AMBER,
     ACCENT_BLUE,
     PRIMARY_BLUE,
+    SHAPE_LABELS,
     build_history_row,
     event_category_counts,
     explain_summary_plain_language,
@@ -45,20 +47,28 @@ from muontoy.ui_plots import (
     make_exposure_figure,
     make_gravimetry_figure,
     make_hit_map_figure,
+    make_ml_feature_importance_figure,
+    make_ml_roc_figure,
+    make_ml_score_distribution_figure,
+    make_ml_subtype_rejection_figure,
     make_multi_track_3d_figure,
     make_pe_figure,
     make_scan_figure,
     make_theta_figure,
     make_tilt_opacity_figure,
     make_tof_figure,
+    make_volcano_opacity_map_figure,
     summarize_activated_scintillators,
 )
 from muontoy.volcano import (
+    SUPPORTED_VOLCANO_FORMATS,
     GravimetryCoupling,
     ModularExposureEstimator,
+    ParametricVolcano3D,
     TimeOfFlightFilter,
     TopographicSurvey,
     calculate_rock_opacity,
+    load_volcano_model,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -74,6 +84,7 @@ PANEL_EXPLAIN = "Interpretación"
 PANEL_PLOTS = "Gráficas"
 PANEL_HISTORY = "Historial de sesión"
 PANEL_VOLCANO = "Planificador Volcán"
+PANEL_ML = "Evaluación ML (PyTorch)"
 PANEL_SCAN = "Barridos (Zoom)"
 PANEL_SAVED = "Corridas guardadas"
 PANEL_EXPORT = "Guardar / Exportar"
@@ -196,6 +207,76 @@ def _apply_geometry_to_config(
                     "sipm_ends": "both",
                 }
             )
+    elif kind == "triangular_bars":
+        names = ["T1_X", "T2_Y", "T3_X", "T4_Y"]
+        axes = ["x", "y", "x", "y"]
+        for i, (name, axis) in enumerate(zip(names, axes)):
+            new_layers.append(
+                {
+                    "name": name,
+                    "z_cm": float(i * layer_gap),
+                    "kind": "triangular_bars",
+                    "axis": axis,
+                    "count": int(max(count_or_grid, 3)),
+                    "width_cm": float(width_cm),
+                    "thickness_cm": float(max(width_cm * 0.5, 1.0)),
+                    "length_cm": float(max(count_or_grid * pitch_cm * 1.4, 20.0)),
+                    "pitch_cm": float(max(pitch_cm, 0.5)),
+                    "alternating": True,
+                    "sipm_ends": "both",
+                }
+            )
+    elif kind == "tubes":
+        names = ["C1_X", "C2_Y", "C3_X", "C4_Y"]
+        axes = ["x", "y", "x", "y"]
+        r_out = max(float(width_cm) * 0.5, 0.5)
+        for i, (name, axis) in enumerate(zip(names, axes)):
+            new_layers.append(
+                {
+                    "name": name,
+                    "z_cm": float(i * layer_gap),
+                    "kind": "tubes",
+                    "axis": axis,
+                    "count": int(count_or_grid),
+                    "radius_cm": r_out,
+                    "inner_radius_cm": 0.0,
+                    "length_cm": float(max(count_or_grid * pitch_cm, 20.0)),
+                    "pitch_cm": float(max(pitch_cm, 2.0 * r_out + 0.1)),
+                    "sipm_ends": "both",
+                }
+            )
+    elif kind == "pyramids":
+        grid_n = int(np.clip(count_or_grid, 2, 6))
+        for i in range(4):
+            new_layers.append(
+                {
+                    "name": f"P{i + 1}",
+                    "z_cm": float(i * layer_gap),
+                    "kind": "pyramids",
+                    "grid": [grid_n, grid_n],
+                    "base_cm": float(width_cm),
+                    "top_cm": float(width_cm) * 0.35,
+                    "thickness_cm": 3.0,
+                    "pitch_cm": [float(max(pitch_cm, width_cm)), float(max(pitch_cm, width_cm))],
+                    "orientation": 1,
+                    "sipm": "base",
+                }
+            )
+    elif kind == "hexagons":
+        grid_n = int(np.clip(count_or_grid, 2, 6))
+        for i in range(4):
+            new_layers.append(
+                {
+                    "name": f"H{i + 1}",
+                    "z_cm": float(i * layer_gap),
+                    "kind": "hexagons",
+                    "grid": [grid_n, grid_n],
+                    "radius_cm": max(float(width_cm) * 0.5, 1.0),
+                    "thickness_cm": 1.5,
+                    "gap_cm": max(float(pitch_cm - width_cm), 0.1),
+                    "sipm": "face",
+                }
+            )
     else:
         grid_n = int(np.clip(count_or_grid, 2, 6))
         for i in range(4):
@@ -230,12 +311,29 @@ def _sync_sidebar_from_config(preset_key: str, cfg: dict[str, Any]) -> None:
     st.session_state["sb_lead"] = bool(cfg.get("lead_shield", {}).get("enabled", False))
     st.session_state["sb_ml"] = bool(cfg.get("ml_filter", {}).get("enabled", False))
     st.session_state["sb_volcano"] = bool(cfg.get("volcano_mode", {}).get("enabled", False))
-    st.session_state["sb_kind"] = kind
+    st.session_state["sb_kind"] = kind if kind in SHAPE_LABELS else "bars"
     st.session_state["sb_material"] = str(cfg["detector"].get("material", "EJ200")).upper()
-    if kind == "bars":
-        st.session_state["sb_count"] = int(np.clip(first.get("count", 5), 3, 12))
+    st.session_state["sb_flux_guan"] = str(cfg.get("source", {}).get("flux_model", "cos_power")).lower() == "guan2015"
+    st.session_state["sb_volc_3d"] = str(cfg.get("volcano_mode", {}).get("model_type", "scalar")).lower() != "scalar"
+    raw_plates = cfg.get("lead_shield", {}).get("plates") or []
+    st.session_state["sb_lead_n_plates"] = int(np.clip(len(raw_plates) if raw_plates else 1, 1, 5))
+    plate_t = float(raw_plates[0].get("thickness_cm", 2.0)) if raw_plates else float(cfg.get("lead_shield", {}).get("thickness_cm", 2.0))
+    if kind in ("bars", "triangular_bars"):
+        st.session_state["sb_count"] = int(np.clip(first.get("count", 5), 3, 15))
         st.session_state["sb_width"] = float(first.get("width_cm", 5.0))
         st.session_state["sb_pitch"] = float(first.get("pitch_cm", 5.2))
+    elif kind == "tubes":
+        st.session_state["sb_count"] = int(np.clip(first.get("count", 5), 3, 12))
+        st.session_state["sb_width"] = float(2.0 * float(first.get("radius_cm", 2.0)))
+        st.session_state["sb_pitch"] = float(first.get("pitch_cm", 4.2))
+    elif kind == "pyramids":
+        st.session_state["sb_count"] = int(np.clip(first.get("grid", [3, 3])[0], 2, 6))
+        st.session_state["sb_width"] = float(first.get("base_cm", 8.0))
+        st.session_state["sb_pitch"] = float(first.get("pitch_cm", [8.5, 8.5])[0])
+    elif kind == "hexagons":
+        st.session_state["sb_count"] = int(np.clip(first.get("grid", [3, 3])[0], 2, 6))
+        st.session_state["sb_width"] = float(2.0 * float(first.get("radius_cm", 3.5)))
+        st.session_state["sb_pitch"] = float(2.0 * float(first.get("radius_cm", 3.5)) + float(first.get("gap_cm", 0.3)))
     else:
         st.session_state["sb_count"] = int(np.clip(first.get("grid", [3, 3])[0], 2, 6))
         st.session_state["sb_width"] = float(first.get("tile_size_cm", [10.0, 10.0])[0])
@@ -247,7 +345,7 @@ def _sync_sidebar_from_config(preset_key: str, cfg: dict[str, Any]) -> None:
     st.session_state["sb_min_layers"] = int(np.clip(cfg.get("trigger", {}).get("min_layers", 3), 2, len(cfg["detector"]["layers"])))
     st.session_state["sb_window"] = float(np.clip(cfg.get("trigger", {}).get("window_ns", 20.0), 2.0, 100.0))
     st.session_state["sb_env_name"] = str(cfg.get("environmental_background", {}).get("environment", "laboratory")).lower()
-    st.session_state["sb_lead_thick"] = float(np.clip(cfg.get("lead_shield", {}).get("thickness_cm", 2.0), 0.5, 10.0))
+    st.session_state["sb_lead_thick"] = float(np.clip(plate_t, 0.5, 10.0))
     st.session_state["sb_ml_thresh"] = float(np.clip(cfg.get("ml_filter", {}).get("threshold", 0.5), 0.1, 0.95))
     st.session_state["sb_volc_target"] = str(cfg.get("volcano_mode", {}).get("target", "cotopaxi")).lower()
     st.session_state["sb_tilt"] = float(np.clip(cfg.get("volcano_mode", {}).get("tilt_deg", 10.0), 0.0, 25.0))
@@ -595,33 +693,52 @@ def _build_lab_sidebar(presets: dict[str, dict[str, Any]]) -> tuple[dict[str, An
         cfg["environmental_background"]["environment"] = st.selectbox(
             "Entorno / roca", options=env_names, key="sb_env_name", format_func=lambda k: ENVIRONMENTS[k].name
         )
-        cfg["lead_shield"]["thickness_cm"] = float(st.slider("Grosor plomo [cm]", 0.5, 10.0, step=0.5, key="sb_lead_thick"))
+        lead_n_plates = int(st.slider("Placas de plomo (Pb)", 1, 5, key="sb_lead_n_plates"))
+        lead_thick = float(st.slider("Grosor por placa [cm]", 0.5, 10.0, step=0.5, key="sb_lead_thick"))
+        cfg["lead_shield"]["thickness_cm"] = lead_thick
         cfg["ml_filter"]["threshold"] = float(st.slider("Umbral ML", 0.1, 0.95, step=0.05, key="sb_ml_thresh"))
+        if str(cfg["source"]["kind"]).lower() == "cosmic":
+            use_guan = st.toggle("Flujo continuo Guan-2015 (E–θ)", key="sb_flux_guan")
+            cfg["source"]["flux_model"] = "guan2015" if use_guan else "cos_power"
         if cfg["volcano_mode"]["enabled"]:
+            use_v3d = st.toggle("Volcán 3D heterogéneo (ray-tracing)", key="sb_volc_3d")
+            cfg["volcano_mode"]["model_type"] = "parametric_3d" if use_v3d else "scalar"
             cfg["volcano_mode"]["target"] = st.selectbox("Volcán objetivo", ["cotopaxi", "antisana"], key="sb_volc_target", format_func=str.title)
             cfg["volcano_mode"]["tilt_deg"] = float(st.slider("Inclinación [°]", 0.0, 25.0, step=1.0, key="sb_tilt"))
             cfg["volcano_mode"]["rock_path_m"] = float(st.slider("Espesor roca [m]", 100.0, 4000.0, step=50.0, key="sb_rock"))
             cfg["volcano_mode"]["tof_filter"] = st.toggle("Filtro ToF", key="sb_tof")
             cfg["volcano_mode"]["fast_output_ps"] = float(st.slider("Fast Output [ps]", 100.0, 1000.0, step=50.0, key="sb_fast_ps"))
 
-    # Expander 2: Geometría y avanzados (cerrado por defecto)
-    with st.sidebar.expander("Geometría y ajustes avanzados", expanded=False):
+    # Expander 2: Geometría (6 formas) y avanzados
+    with st.sidebar.expander("Geometría (6 formas) y ajustes avanzados", expanded=False):
         geom_kind = st.selectbox(
-            "Tipo de capas",
-            options=["bars", "tiles"],
+            "Forma del centellador",
+            options=list(SHAPE_LABELS.keys()),
             key="sb_kind",
-            format_func=lambda k: "Barras cruzadas (X–Y)" if k == "bars" else "Baldosas (tiles)",
+            format_func=lambda k: SHAPE_LABELS[k],
         )
         material = st.selectbox("Material centellador", ["EJ200", "BC408"], key="sb_material")
-        max_c = 12 if geom_kind == "bars" else 6
-        min_c = 3 if geom_kind == "bars" else 2
+        max_c = 15 if geom_kind in ("bars", "triangular_bars") else (12 if geom_kind == "tubes" else 6)
+        min_c = 3 if geom_kind in ("bars", "triangular_bars", "tubes") else 2
         st.session_state["sb_count"] = int(np.clip(st.session_state.get("sb_count", 5), min_c, max_c))
-        count_val = int(st.slider("Barras / lado N×N", min_c, max_c, key="sb_count"))
-        width_val = float(st.number_input("Ancho [cm]", 1.0, 25.0, step=0.5, key="sb_width"))
+        count_val = int(st.slider("Elementos / lado N×N", min_c, max_c, key="sb_count"))
+        width_val = float(st.number_input("Ancho / base / diámetro [cm]", 1.0, 25.0, step=0.5, key="sb_width"))
         pitch_val = float(st.number_input("Pitch [cm]", 1.0, 30.0, step=0.2, key="sb_pitch"))
-        if pitch_val < width_val:
+        if geom_kind != "triangular_bars" and pitch_val < width_val:
             pitch_val = width_val
         _apply_geometry_to_config(cfg, geom_kind, layer_gap, count_val, width_val, pitch_val, material)
+
+        # Distribuir placas de plomo entre las capas del detector
+        z_layers = [float(l["z_cm"]) for l in cfg["detector"]["layers"]]
+        if len(z_layers) >= 2 and cfg["lead_shield"]["enabled"]:
+            z_lo, z_hi = min(z_layers), max(z_layers)
+            if lead_n_plates == 1:
+                cfg["lead_shield"]["plates"] = [{"z_cm": float(0.5 * (z_lo + z_hi)), "thickness_cm": lead_thick}]
+            else:
+                z_pts = np.linspace(z_hi - 0.17 * (z_hi - z_lo), z_lo + 0.17 * (z_hi - z_lo), lead_n_plates)
+                cfg["lead_shield"]["plates"] = [{"z_cm": float(zv), "thickness_cm": lead_thick} for zv in z_pts]
+        else:
+            cfg["lead_shield"]["plates"] = []
 
         if str(cfg["source"]["kind"]).lower() == "cosmic":
             cfg["source"]["cos_power"] = float(st.slider("Exponente cosⁿθ", 0.0, 12.0, step=0.5, key="sb_cos_power"))
@@ -982,12 +1099,52 @@ def _render_volcano_planner() -> None:
     m3.metric("Precisión densidad", f"±{exp_res['density_precision_pct']:.2f}%", f"{exp_res['expected_muon_counts']:,.0f} muones")
     m4.metric("DCR en montaña", f"{dcr_mtn:.0f} kHz", f"{temp_mtn:+.0f} °C")
 
-    t_op, t_tof, t_exp, t_grav = st.tabs(
-        ["Topografía y Opacidad", "Tiempo de Vuelo (ToF)", "Exposición Modular", "Acoplamiento Gravimétrico"]
+    t_op, t_map3d, t_tof, t_exp, t_grav = st.tabs(
+        ["Topografía y Opacidad", "Mapa 3D / Cargar Modelo", "Tiempo de Vuelo (ToF)", "Exposición Modular", "Acoplamiento Gravimétrico"]
     )
     with t_op:
         st.plotly_chart(make_tilt_opacity_figure(volcano, density, tilt_deg), width="stretch")
         st.caption("Inclinar el telescopio hacia el cono superior reduce drásticamente el espesor de roca y la energía mínima requerida.")
+    with t_map3d:
+        mc1, mc2 = st.columns([1.4, 1.0])
+        with mc1:
+            uploaded = st.file_uploader(
+                "Cargar modelo volcánico propio (DEM / voxel / malla 3D)",
+                type=[ext.lstrip(".") for ext in SUPPORTED_VOLCANO_FORMATS],
+                help="Formatos aceptados: .asc, .csv, .xyz, .npz, .npy, .tif, .tiff, .obj, .stl",
+                key="volc_file_uploader",
+            )
+        with mc2:
+            map_metric = st.selectbox(
+                "Magnitud en el mapa",
+                options=["opacity_mwe", "mean_density_g_cm3", "path_length_m", "e_min_gev"],
+                format_func=lambda k: {
+                    "opacity_mwe": "Opacidad [m.w.e.]",
+                    "mean_density_g_cm3": "Densidad media [g/cm³]",
+                    "path_length_m": "Espesor de roca [m]",
+                    "e_min_gev": "Energía mínima E_min [GeV]",
+                }[k],
+                key="volc_map_metric",
+            )
+        det_x_m = st.slider("Distancia del detector al centro del volcán [m]", 2000.0, 6000.0, 4200.0, 100.0, key="volc_det_x")
+        active_model = None
+        if uploaded is not None:
+            suffix = Path(uploaded.name).suffix.lower()
+            try:
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    tmp.write(uploaded.getvalue())
+                    tmp_path = Path(tmp.name)
+                active_model = load_volcano_model(tmp_path)
+                st.success(f"Modelo cargado: **{uploaded.name}** (tipo: `{active_model.model_type}`).")
+            except Exception as exc:
+                st.error(f"No se pudo cargar `{uploaded.name}`: {exc}")
+        if active_model is None:
+            active_model = ParametricVolcano3D.antisana_3d() if "antisana" in volcano else ParametricVolcano3D.cotopaxi_3d()
+        st.plotly_chart(
+            make_volcano_opacity_map_figure(active_model, origin_m=[-det_x_m, 0.0, 0.0], metric=map_metric),
+            width="stretch",
+        )
+        st.caption("La zona más clara/menos densa alrededor de acimut 0° refleja el conducto y cámara magmática de baja densidad en el modelo 3D heterogéneo.")
     with t_tof:
         st.plotly_chart(make_tof_figure(tof_dist_cm, fast_ps), width="stretch")
         st.caption("La separación entre las campanas forward (+Δt) y backward (−Δt) permite rechazar muones que entran por la espalda del detector.")
@@ -1112,10 +1269,68 @@ def _render_docs_panel() -> None:
     if bib_md is not None:
         txt = bib_md.read_text(encoding="utf-8")
         d1.download_button("Descargar BIBLIOGRAFIA.md", txt, bib_md.name, "text/markdown", width="stretch")
-        with st.expander("Ver bibliografía completa (34 referencias)", expanded=False):
+        with st.expander("Ver bibliografía completa (38 referencias)", expanded=False):
             st.markdown(txt)
     if bib_tex is not None:
         d2.download_button("Descargar referencias.bib", bib_tex.read_text(encoding="utf-8"), bib_tex.name, "application/x-bibtex", width="stretch")
+
+
+def _render_ml_eval_panel() -> None:
+    report_path = PROJECT_ROOT / "models" / "ml_evaluation_report.json"
+    if not report_path.exists():
+        st.info(
+            "Aún no existe `models/ml_evaluation_report.json`. Genera un dataset y entrena con:\n"
+            "`python -m muontoy dataset --config configs/volcano_cotopaxi_ml.yaml --events 45000 --out datasets/volcano_ml_45k`\n"
+            "`python scripts/train_ml.py --dataset datasets/volcano_ml_45k --out models --device auto`"
+        )
+        return
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    models = report.get("models", {})
+    dnn = models.get("residual_dnn", {})
+    gbdt = models.get("gbdt", {})
+    cls = models.get("classical_cuts", {})
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("PyTorch ROC-AUC", f"{dnn.get('roc_auc', 0.0):.4f}", f"{(dnn.get('roc_auc', 0.0) - cls.get('roc_auc', 0.0)):+.4f} vs cortes")
+    k2.metric("Rechazo fondo @95%", f"{100.0 * dnn.get('bkg_rej_at_95_eff', 0.0):.1f}%", f"GBDT: {100.0 * gbdt.get('bkg_rej_at_95_eff', 0.0):.1f}%")
+    k3.metric("F1 en test (DNN)", f"{dnn.get('f1', 0.0):.4f}", f"Umbral = {dnn.get('threshold', 0.5):.2f}")
+    k4.metric("Dispositivo", str(report.get("device_used", "cpu")).upper(), f"T_cal = {dnn.get('temperature', 1.0):.2f}")
+
+    rows = []
+    for key, label in [
+        ("residual_dnn", "PyTorch Residual DNN"),
+        ("gbdt", "GBDT (HistGradientBoosting)"),
+        ("classical_cuts", "Cortes clásicos (χ²+ToF+kink)"),
+    ]:
+        m = models.get(key)
+        if not m:
+            continue
+        rows.append(
+            {
+                "Modelo": label,
+                "ROC-AUC": round(float(m.get("roc_auc", 0.0)), 4),
+                "PR-AUC": round(float(m.get("pr_auc", 0.0)), 4),
+                "F1": round(float(m.get("f1", 0.0)), 4),
+                "Brier": round(float(m.get("brier", 0.0)), 4),
+                "ECE": round(float(m.get("ece", 0.0)), 4),
+                "Ef. señal [%]": round(100.0 * float(m.get("signal_efficiency", 0.0)), 2),
+                "Rech. fondo @95% [%]": round(100.0 * float(m.get("bkg_rej_at_95_eff", 0.0)), 2),
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+    t_roc, t_sub, t_imp, t_score = st.tabs(
+        ["Curvas ROC", "Rechazo por subtipo", "Importancia de variables", "Distribución P(muón)"]
+    )
+    with t_roc:
+        st.plotly_chart(make_ml_roc_figure(report), width="stretch")
+    with t_sub:
+        st.plotly_chart(make_ml_subtype_rejection_figure(report), width="stretch")
+    with t_imp:
+        st.plotly_chart(make_ml_feature_importance_figure(report), width="stretch")
+    with t_score:
+        st.plotly_chart(make_ml_score_distribution_figure(report), width="stretch")
 
 
 def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:
@@ -1129,7 +1344,17 @@ def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:
     _render_kpis(result["summary"])
 
     st.divider()
-    _render_3d_section(result)
+    # Vista previa 3D inmediata si la geometría o placas de plomo cambiaron antes de simular
+    last_geom = json.dumps(result["config"].get("detector", {}), sort_keys=True)
+    curr_geom = json.dumps(active_cfg.get("detector", {}), sort_keys=True)
+    last_pb = json.dumps(result["config"].get("lead_shield", {}), sort_keys=True)
+    curr_pb = json.dumps(active_cfg.get("lead_shield", {}), sort_keys=True)
+    if last_geom != curr_geom or last_pb != curr_pb:
+        st.info("Vista previa en vivo de la geometría/plomo actual. Pulsa **Ejecutar simulación** para actualizar trazas y métricas.")
+        preview_boxes = build_detector(active_cfg)
+        st.plotly_chart(make_detector_3d_figure(preview_boxes, active_cfg), width="stretch")
+    else:
+        _render_3d_section(result)
 
     st.divider()
     st.caption("Explora más herramientas solo cuando las necesites:")
@@ -1139,6 +1364,7 @@ def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:
         PANEL_PLOTS,
         PANEL_HISTORY,
         PANEL_VOLCANO,
+        PANEL_ML,
         PANEL_SCAN,
         PANEL_SAVED,
         PANEL_EXPORT,
@@ -1163,6 +1389,8 @@ def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:
         _render_history_panel()
     elif panel == PANEL_VOLCANO:
         _render_volcano_planner()
+    elif panel == PANEL_ML:
+        _render_ml_eval_panel()
     elif panel == PANEL_SCAN:
         _render_scan_panel(active_cfg)
     elif panel == PANEL_SAVED:

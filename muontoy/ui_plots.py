@@ -32,6 +32,15 @@ ACCENT_GREEN = "#15803D"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+SHAPE_LABELS: dict[str, str] = {
+    "bars": "Barras rectangulares (X-Y)",
+    "triangular_bars": "Barras triangulares intercaladas",
+    "tubes": "Tubos / cilindros",
+    "pyramids": "Pirámides / troncos (cuadrícula)",
+    "hexagons": "Prismas hexagonales (panal)",
+    "tiles": "Baldosas cuadradas (tiles)",
+}
+
 
 def get_presets() -> dict[str, dict[str, Any]]:
     """Devuelve 5 escenarios preconfigurados listos para simular en memoria."""
@@ -103,6 +112,10 @@ def get_presets() -> dict[str, dict[str, Any]]:
     tiles_cfg.setdefault("volcano_mode", {"enabled": False})
     tiles_cfg["volcano_mode"]["enabled"] = False
 
+    # 6. Volcán Cotopaxi 3D heterogéneo + barras triangulares + 3 placas Pb + Guan-2015
+    coto_ml_cfg = load_config(PROJECT_ROOT / "configs" / "volcano_cotopaxi_ml.yaml")
+    coto_ml_cfg["run"]["n_events"] = 300
+
     return {
         "laboratorio": {
             "label": "Laboratorio estándar (cos²θ)",
@@ -112,6 +125,15 @@ def get_presets() -> dict[str, dict[str, Any]]:
                 "de 2 cm y filtro de Deep Learning."
             ),
             "config": lab_cfg,
+        },
+        "cotopaxi_ml_3d": {
+            "label": "Cotopaxi 3D + Plomo ×3 + Guan-2015 (ML)",
+            "description": (
+                "Configuración completa para entrenar y evaluar el clasificador PyTorch: "
+                "4 capas de barras triangulares intercaladas, 3 placas de plomo de 2 cm, "
+                "flujo continuo Guan-2015 y volcán 3D heterogéneo."
+            ),
+            "config": coto_ml_cfg,
         },
         "cotopaxi_tilt": {
             "label": "Cotopaxi inclinado (+10°, 800 m roca)",
@@ -375,6 +397,138 @@ def _event_status_label(event: Any) -> str:
     return "No tocó el detector"
 
 
+def _triangular_prism_mesh(box: Any, color: str, opacity: float, name: str, hovertext: str, showlegend: bool) -> go.Mesh3d:
+    axis = str(getattr(box, "params", {}).get("axis", "x")).lower()
+    w = float(box.params.get("width_cm", box.size[1]))
+    h = float(box.params.get("thickness_cm", box.size[2]))
+    length = float(box.params.get("length_cm", box.size[0]))
+    ori = 1.0 if int(box.params.get("orientation", 1)) >= 0 else -1.0
+    cx, cy, cz = (float(v) for v in box.center)
+
+    cross = [(-w / 2.0, -ori * h / 2.0), (w / 2.0, -ori * h / 2.0), (0.0, ori * h / 2.0)]
+    xs, ys, zs = [], [], []
+    for u in (-length / 2.0, length / 2.0):
+        for v, z in cross:
+            if axis == "x":
+                xs.append(cx + u); ys.append(cy + v); zs.append(cz + z)
+            else:
+                xs.append(cx + v); ys.append(cy + u); zs.append(cz + z)
+
+    return go.Mesh3d(
+        x=xs, y=ys, z=zs,
+        i=[0, 3, 0, 0, 1, 1, 2, 2],
+        j=[1, 5, 1, 4, 2, 5, 0, 3],
+        k=[2, 4, 4, 3, 5, 4, 3, 5],
+        color=color, opacity=opacity, flatshading=True,
+        name=name, legendgroup=name, showlegend=showlegend,
+        hoverinfo="text", text=hovertext,
+    )
+
+
+def _cylinder_mesh(box: Any, color: str, opacity: float, name: str, hovertext: str, showlegend: bool, n_seg: int = 16) -> go.Mesh3d:
+    axis = str(getattr(box, "params", {}).get("axis", "x")).lower()
+    r = float(box.params.get("radius_cm", 1.5))
+    length = float(box.params.get("length_cm", box.size[0]))
+    cx, cy, cz = (float(v) for v in box.center)
+    angles = np.linspace(0.0, 2.0 * np.pi, n_seg, endpoint=False)
+
+    xs, ys, zs = [], [], []
+    for u in (-length / 2.0, length / 2.0):
+        for a in angles:
+            v = r * float(np.cos(a))
+            w = r * float(np.sin(a))
+            if axis == "x":
+                xs.append(cx + u); ys.append(cy + v); zs.append(cz + w)
+            elif axis == "y":
+                xs.append(cx + v); ys.append(cy + u); zs.append(cz + w)
+            else:
+                xs.append(cx + v); ys.append(cy + w); zs.append(cz + u)
+    for u in (-length / 2.0, length / 2.0):
+        if axis == "x":
+            xs.append(cx + u); ys.append(cy); zs.append(cz)
+        elif axis == "y":
+            xs.append(cx); ys.append(cy + u); zs.append(cz)
+        else:
+            xs.append(cx); ys.append(cy); zs.append(cz + u)
+
+    c0, c1 = 2 * n_seg, 2 * n_seg + 1
+    ti, tj, tk = [], [], []
+    for s in range(n_seg):
+        sn = (s + 1) % n_seg
+        ti.extend([s, sn]); tj.extend([sn, n_seg + sn]); tk.extend([n_seg + s, n_seg + s])
+        ti.append(c0); tj.append(sn); tk.append(s)
+        ti.append(c1); tj.append(n_seg + s); tk.append(n_seg + sn)
+
+    return go.Mesh3d(
+        x=xs, y=ys, z=zs, i=ti, j=tj, k=tk,
+        color=color, opacity=opacity, flatshading=True,
+        name=name, legendgroup=name, showlegend=showlegend,
+        hoverinfo="text", text=hovertext,
+    )
+
+
+def _pyramid_mesh(box: Any, color: str, opacity: float, name: str, hovertext: str, showlegend: bool) -> go.Mesh3d:
+    wb = float(box.params.get("base_cm", box.size[0]))
+    wt = float(box.params.get("top_cm", 0.0))
+    h = float(box.params.get("height_cm", box.size[2]))
+    ori = 1.0 if int(box.params.get("orientation", 1)) >= 0 else -1.0
+    cx, cy, cz = (float(v) for v in box.center)
+
+    hb, ht = wb / 2.0, wt / 2.0
+    zb, zt = cz - ori * h / 2.0, cz + ori * h / 2.0
+    verts = [
+        (cx - hb, cy - hb, zb), (cx + hb, cy - hb, zb), (cx + hb, cy + hb, zb), (cx - hb, cy + hb, zb),
+        (cx - ht, cy - ht, zt), (cx + ht, cy - ht, zt), (cx + ht, cy + ht, zt), (cx - ht, cy + ht, zt),
+    ]
+    return go.Mesh3d(
+        x=[v[0] for v in verts], y=[v[1] for v in verts], z=[v[2] for v in verts],
+        i=[7, 0, 0, 0, 4, 4, 6, 6, 4, 0, 3, 2],
+        j=[3, 4, 1, 2, 5, 6, 5, 2, 0, 1, 6, 3],
+        k=[0, 7, 2, 3, 6, 7, 1, 1, 5, 5, 7, 6],
+        color=color, opacity=opacity, flatshading=True,
+        name=name, legendgroup=name, showlegend=showlegend,
+        hoverinfo="text", text=hovertext,
+    )
+
+
+def _hex_prism_mesh(box: Any, color: str, opacity: float, name: str, hovertext: str, showlegend: bool) -> go.Mesh3d:
+    r = float(box.params.get("radius_cm", box.size[0] / 2.0))
+    h = float(box.params.get("thickness_cm", box.size[2]))
+    cx, cy, cz = (float(v) for v in box.center)
+    angles = np.linspace(0.0, 2.0 * np.pi, 6, endpoint=False)
+    xs, ys, zs = [], [], []
+    for dz in (-h / 2.0, h / 2.0):
+        for a in angles:
+            xs.append(cx + r * float(np.cos(a))); ys.append(cy + r * float(np.sin(a))); zs.append(cz + dz)
+    xs.extend([cx, cx]); ys.extend([cy, cy]); zs.extend([cz - h / 2.0, cz + h / 2.0])
+    ti, tj, tk = [], [], []
+    for s in range(6):
+        sn = (s + 1) % 6
+        ti.extend([s, sn]); tj.extend([sn, 6 + sn]); tk.extend([6 + s, 6 + s])
+        ti.append(12); tj.append(sn); tk.append(s)
+        ti.append(13); tj.append(6 + s); tk.append(6 + sn)
+
+    return go.Mesh3d(
+        x=xs, y=ys, z=zs, i=ti, j=tj, k=tk,
+        color=color, opacity=opacity, flatshading=True,
+        name=name, legendgroup=name, showlegend=showlegend,
+        hoverinfo="text", text=hovertext,
+    )
+
+
+def _element_mesh(box: Any, color: str, opacity: float, name: str, hovertext: str, showlegend: bool) -> go.Mesh3d:
+    shape = str(getattr(box, "shape", "box")).lower()
+    if shape == "triangular_bar":
+        return _triangular_prism_mesh(box, color, opacity, name, hovertext, showlegend)
+    if shape == "tube":
+        return _cylinder_mesh(box, color, opacity, name, hovertext, showlegend)
+    if shape == "pyramid":
+        return _pyramid_mesh(box, color, opacity, name, hovertext, showlegend)
+    if shape == "hexagon":
+        return _hex_prism_mesh(box, color, opacity, name, hovertext, showlegend)
+    return _cuboid_mesh(box.center, box.size, color, opacity, name, hovertext, showlegend=showlegend)
+
+
 def _add_detector_geometry_traces(
     fig: go.Figure,
     boxes: list[Any],
@@ -415,7 +569,7 @@ def _add_detector_geometry_traces(
         if is_hit:
             hover += "<br><b>Activado por este evento</b>"
 
-        fig.add_trace(_cuboid_mesh(box.center, box.size, color, opacity, legend_name, hover, showlegend=show_leg))
+        fig.add_trace(_element_mesh(box, color, opacity, legend_name, hover, showlegend=show_leg))
 
     xs = [float(b.center[0] - b.size[0] / 2.0) for b in boxes] + [float(b.center[0] + b.size[0] / 2.0) for b in boxes]
     ys = [float(b.center[1] - b.size[1] / 2.0) for b in boxes] + [float(b.center[1] + b.size[1] / 2.0) for b in boxes]
@@ -425,22 +579,28 @@ def _add_detector_geometry_traces(
     z_min, z_max = min(zs), max(zs)
 
     lead_cfg = config.get("lead_shield", {})
-    if lead_cfg.get("enabled", False) and float(lead_cfg.get("thickness_cm", 0.0)) > 0:
-        lead_t = float(lead_cfg.get("thickness_cm", 2.0))
-        lead_z = float(lead_cfg.get("z_cm", 0.5 * (z_min + z_max)))
-        lead_center = np.array([0.5 * (x_min + x_max), 0.5 * (y_min + y_max), lead_z])
-        lead_size = np.array([max(x_max - x_min, 1.0), max(y_max - y_min, 1.0), lead_t])
-        fig.add_trace(
-            _cuboid_mesh(
-                lead_center,
-                lead_size,
-                color="#475569",
-                opacity=0.26,
-                name=f"Placa de plomo ({lead_t:g} cm)",
-                hovertext=f"<b>Blindaje de plomo (Pb)</b><br>Espesor: {lead_t:g} cm<br>Altura z: {lead_z:g} cm",
-                showlegend=True,
+    if lead_cfg.get("enabled", False):
+        plates = lead_cfg.get("plates") or []
+        if not plates and float(lead_cfg.get("thickness_cm", 0.0)) > 0:
+            plates = [{"z_cm": float(lead_cfg.get("z_cm", 0.5 * (z_min + z_max))), "thickness_cm": float(lead_cfg.get("thickness_cm", 2.0))}]
+        for idx_p, plate in enumerate(plates):
+            lead_t = float(plate.get("thickness_cm", 2.0))
+            if lead_t <= 0:
+                continue
+            lead_z = float(plate["z_cm"])
+            lead_center = np.array([0.5 * (x_min + x_max), 0.5 * (y_min + y_max), lead_z])
+            lead_size = np.array([max(x_max - x_min, 1.0), max(y_max - y_min, 1.0), lead_t])
+            fig.add_trace(
+                _cuboid_mesh(
+                    lead_center,
+                    lead_size,
+                    color="#475569",
+                    opacity=0.26,
+                    name=f"Placas de plomo ({lead_t:g} cm)" if len(plates) > 1 else f"Placa de plomo ({lead_t:g} cm)",
+                    hovertext=f"<b>Blindaje de plomo (Pb #{idx_p + 1})</b><br>Espesor: {lead_t:g} cm<br>Altura z: {lead_z:g} cm",
+                    showlegend=(idx_p == 0),
+                )
             )
-        )
 
     sipm_pts = [pos for b in boxes for pos in b.sipm_positions]
     if sipm_pts:
@@ -1480,3 +1640,190 @@ def build_history_row(entry: dict[str, Any]) -> dict[str, Any]:
         "Tasa [Hz]": round(float(rate), 3) if rate is not None else None,
         "Res. [°]": round(float(ang), 2) if ang is not None else None,
     }
+
+
+# ---------------------------------------------------------------------------
+# Nuevas figuras para volcán 3D heterogéneo y evaluación PyTorch ML
+# ---------------------------------------------------------------------------
+
+def make_volcano_opacity_map_figure(
+    model: Any,
+    origin_m: list[float] | np.ndarray = (-4200.0, 0.0, 0.0),
+    elev_range: tuple[float, float] = (0.0, 35.0),
+    azim_range: tuple[float, float] = (-35.0, 35.0),
+    metric: str = "opacity_mwe",
+    n_elev: int = 24,
+    n_azim: int = 32,
+) -> go.Figure:
+    """Mapa 2D de opacidad [m.w.e.], espesor [m], densidad media o E_min [GeV]."""
+    elev_deg = np.linspace(elev_range[0], elev_range[1], n_elev)
+    azim_deg = np.linspace(azim_range[0], azim_range[1], n_azim)
+    grid = model.opacity_map(origin_m, elev_deg, azim_deg)
+
+    meta = {
+        "opacity_mwe": ("Opacidad [m.w.e.]", "Opacidad integrada en roca", "Viridis"),
+        "mean_density_g_cm3": ("Densidad media [g/cm³]", "Densidad media proyectada", "Cividis"),
+        "path_length_m": ("Espesor [m]", "Espesor de roca atravesado", "Plasma"),
+        "e_min_gev": ("E_min [GeV]", "Energía mínima para atravesar", "Turbo"),
+    }
+    cb_title, label, cscale = meta.get(metric, meta["opacity_mwe"])
+    z_data = np.asarray(grid[metric], dtype=float)
+    z_plot = np.where(np.isfinite(z_data), z_data, np.nan)
+
+    fig = go.Figure(
+        data=go.Heatmap(
+            x=azim_deg,
+            y=elev_deg,
+            z=z_plot,
+            colorscale=cscale,
+            colorbar=dict(title=cb_title),
+            hovertemplate="Acimut: %{x:.1f}°<br>Elevación: %{y:.1f}°<br>" + cb_title + ": %{z:.2f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        **_base_layout(
+            f"{label} — modelo {getattr(model, 'name', '3D')}",
+            xaxis_title="Acimut [°] (0° = eje central / conducto)",
+            yaxis_title="Elevación sobre horizontal [°]",
+            height=430,
+        )
+    )
+    return fig
+
+
+def make_ml_roc_figure(report: dict[str, Any]) -> go.Figure:
+    """Curvas ROC comparando PyTorch Residual DNN, GBDT y cortes clásicos."""
+    fig = go.Figure()
+    styles = [
+        ("residual_dnn", "PyTorch Residual DNN", ACCENT_BLUE, "solid", 3.0),
+        ("gbdt", "GBDT (HistGradientBoosting)", ACCENT_TEAL, "dash", 2.4),
+        ("classical_cuts", "Cortes clásicos (χ²+ToF+kink)", ACCENT_AMBER, "dot", 2.4),
+    ]
+    for key, label, color, dash, width in styles:
+        m = report.get("models", {}).get(key)
+        if not m:
+            continue
+        roc = m.get("roc_curve", {})
+        fig.add_trace(
+            go.Scatter(
+                x=roc.get("fpr", []),
+                y=roc.get("tpr", []),
+                mode="lines",
+                name=f"{label} (AUC = {m.get('roc_auc', 0.0):.4f})",
+                line=dict(color=color, width=width, dash=dash),
+            )
+        )
+    fig.add_trace(
+        go.Scatter(
+            x=[0, 1],
+            y=[0, 1],
+            mode="lines",
+            name="Azar (AUC = 0.50)",
+            line=dict(color="#94A3B8", width=1.2, dash="dashdot"),
+        )
+    )
+    fig.update_layout(
+        **_base_layout(
+            "Curvas ROC — Supresión de fondo volcánico",
+            xaxis_title="Tasa de falsos positivos (fondo aceptado)",
+            yaxis_title="Tasa de verdaderos positivos (eficiencia señal)",
+            height=430,
+        )
+    )
+    return fig
+
+
+def make_ml_subtype_rejection_figure(report: dict[str, Any]) -> go.Figure:
+    """Barras horizontales de rechazo por subtipo de fondo para los 3 modelos."""
+    labels_es = {
+        "soft_scattered_muon": "Muón blando / dispersado",
+        "backward_sky_muon": "Muón cielo / espalda",
+        "gamma_compton_em": "Gamma Compton / EM",
+        "accidental_sipm_noise": "Accidental SiPM",
+    }
+    subtypes = list(labels_es.keys())
+    fig = go.Figure()
+    for key, name, color in [
+        ("residual_dnn", "PyTorch Residual DNN", ACCENT_BLUE),
+        ("gbdt", "GBDT", ACCENT_TEAL),
+        ("classical_cuts", "Cortes clásicos", ACCENT_AMBER),
+    ]:
+        sr = report.get("models", {}).get(key, {}).get("subtype_rejection", {})
+        vals = [100.0 * float(sr.get(st, 0.0)) for st in subtypes]
+        fig.add_trace(
+            go.Bar(
+                y=[labels_es[st] for st in subtypes],
+                x=vals,
+                orientation="h",
+                name=name,
+                marker_color=color,
+                hovertemplate="%{y}: %{x:.1f}%<extra>" + name + "</extra>",
+            )
+        )
+    layout = _base_layout(
+        "Rechazo por subtipo de fondo en test [%]",
+        xaxis_title="Fracción de fondo rechazado [%]",
+        yaxis_title="",
+        height=430,
+    )
+    layout["barmode"] = "group"
+    layout["xaxis"]["range"] = [0, 105]
+    fig.update_layout(**layout)
+    return fig
+
+
+def make_ml_feature_importance_figure(report: dict[str, Any]) -> go.Figure:
+    """Importancia de las 16 variables: Integrated Gradients y caída de AUC por permutación."""
+    fi = report.get("feature_importance", {})
+    ig = fi.get("integrated_gradients_norm", {})
+    perm = fi.get("permutation_auc_drop", {})
+    names = sorted(ig.keys(), key=lambda k: float(ig.get(k, 0.0)))
+
+    ig_vals = [100.0 * float(ig.get(n, 0.0)) for n in names]
+    perm_sum = sum(float(perm.get(n, 0.0)) for n in names) or 1.0
+    perm_vals = [100.0 * float(perm.get(n, 0.0)) / perm_sum for n in names]
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(y=names, x=ig_vals, orientation="h", name="Integrated Gradients [%]", marker_color=ACCENT_BLUE))
+    fig.add_trace(go.Bar(y=names, x=perm_vals, orientation="h", name="Permutación ΔAUC rel. [%]", marker_color=ACCENT_TEAL))
+    layout = _base_layout(
+        "Importancia de observables físicos (PyTorch Residual DNN)",
+        xaxis_title="Contribución relativa [%]",
+        yaxis_title="",
+        height=480,
+    )
+    layout["barmode"] = "group"
+    fig.update_layout(**layout)
+    return fig
+
+
+def make_ml_score_distribution_figure(report: dict[str, Any]) -> go.Figure:
+    """Histograma de probabilidad calibrada P(muón) para señal vs. fondo."""
+    m = report.get("models", {}).get("residual_dnn", {})
+    hist = m.get("score_hist", {})
+    edges = np.asarray(hist.get("bin_edges", []), dtype=float)
+    sig = np.asarray(hist.get("signal_counts", []), dtype=float)
+    bkg = np.asarray(hist.get("background_counts", []), dtype=float)
+    centers = 0.5 * (edges[:-1] + edges[1:]) if len(edges) >= 2 else np.array([])
+    thr = float(m.get("threshold", 0.5))
+
+    fig = go.Figure()
+    if len(centers):
+        fig.add_trace(go.Bar(x=centers, y=sig, name="Señal (muón volcánico)", marker_color=ACCENT_GREEN, opacity=0.72))
+        fig.add_trace(go.Bar(x=centers, y=bkg, name="Fondo (4 subtipos)", marker_color=ACCENT_RED, opacity=0.68))
+        fig.add_vline(
+            x=thr,
+            line_dash="dash",
+            line_color=PRIMARY_BLUE,
+            annotation_text=f"Umbral = {thr:.2f}",
+            annotation_position="top right",
+        )
+    layout = _base_layout(
+        "Distribución de probabilidad calibrada P(muón) en test",
+        xaxis_title="Probabilidad calibrada P(muón)",
+        yaxis_title="Eventos en test",
+        height=420,
+    )
+    layout["barmode"] = "overlay"
+    fig.update_layout(**layout)
+    return fig

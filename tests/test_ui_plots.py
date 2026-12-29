@@ -21,20 +21,27 @@ from muontoy.ui_plots import (
     make_exposure_figure,
     make_gravimetry_figure,
     make_hit_map_figure,
+    make_ml_feature_importance_figure,
+    make_ml_roc_figure,
+    make_ml_score_distribution_figure,
+    make_ml_subtype_rejection_figure,
     make_multi_track_3d_figure,
     make_pe_figure,
     make_scan_figure,
     make_theta_figure,
     make_tilt_opacity_figure,
     make_tof_figure,
+    make_volcano_opacity_map_figure,
     summarize_activated_scintillators,
 )
+from muontoy.volcano import ParametricVolcano3D
 
 
 def test_presets_simulate_without_error():
     presets = get_presets()
     assert set(presets.keys()) == {
         "laboratorio",
+        "cotopaxi_ml_3d",
         "cotopaxi_tilt",
         "cotopaxi_base",
         "haz_calibracion",
@@ -188,3 +195,44 @@ def test_ml_filter_is_deterministic():
     m1 = MLMuonFilter({"enabled": True, "threshold": 0.5})
     m2 = MLMuonFilter({"enabled": True, "threshold": 0.5})
     assert m1.predict_muon_probability(feats) == pytest.approx(m2.predict_muon_probability(feats))
+
+
+def test_volcano_3d_map_and_ml_evaluation_figures():
+    model = ParametricVolcano3D.cotopaxi_3d()
+    fig_map = make_volcano_opacity_map_figure(model, origin_m=[-4200.0, 0.0, 0.0], n_elev=8, n_azim=10)
+    assert isinstance(fig_map, go.Figure)
+    assert len(fig_map.data) == 1
+
+    fake_report = {
+        "models": {
+            "residual_dnn": {
+                "roc_auc": 0.99,
+                "threshold": 0.5,
+                "roc_curve": {"fpr": [0.0, 0.1, 1.0], "tpr": [0.0, 0.95, 1.0]},
+                "subtype_rejection": {"soft_scattered_muon": 0.9, "backward_sky_muon": 0.99, "gamma_compton_em": 0.98, "accidental_sipm_noise": 0.99},
+                "score_hist": {"bin_edges": [0.0, 0.5, 1.0], "signal_counts": [2, 50], "background_counts": [48, 3]},
+            },
+            "gbdt": {
+                "roc_auc": 0.98,
+                "roc_curve": {"fpr": [0.0, 0.15, 1.0], "tpr": [0.0, 0.92, 1.0]},
+                "subtype_rejection": {"soft_scattered_muon": 0.88, "backward_sky_muon": 0.98, "gamma_compton_em": 0.97, "accidental_sipm_noise": 0.99},
+            },
+            "classical_cuts": {
+                "roc_auc": 0.91,
+                "roc_curve": {"fpr": [0.0, 0.3, 1.0], "tpr": [0.0, 0.85, 1.0]},
+                "subtype_rejection": {"soft_scattered_muon": 0.70, "backward_sky_muon": 0.95, "gamma_compton_em": 0.82, "accidental_sipm_noise": 0.85},
+            },
+        },
+        "feature_importance": {
+            "integrated_gradients_norm": {"tof_signed_ns": 0.5, "chi2_3d": 0.3, "kink_angle_deg": 0.2},
+            "permutation_auc_drop": {"tof_signed_ns": 0.12, "chi2_3d": 0.06, "kink_angle_deg": 0.04},
+        },
+    }
+    for fig in [
+        make_ml_roc_figure(fake_report),
+        make_ml_subtype_rejection_figure(fake_report),
+        make_ml_feature_importance_figure(fake_report),
+        make_ml_score_distribution_figure(fake_report),
+    ]:
+        assert isinstance(fig, go.Figure)
+        assert len(fig.data) >= 2

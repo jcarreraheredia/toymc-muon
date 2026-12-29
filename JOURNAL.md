@@ -113,3 +113,20 @@ A chronological engineering log documenting the iterative design, physics modeli
 - **Plotly margin & legend fixes (`muontoy/ui_plots.py`):** Placed horizontal legends below the X-axis, enabled `automargin=True` on dual Y-axes, increased plot height/margins (`height=430`), and repositioned ToF/histogram annotations (`Media` / `Mediana` and `Corte Δt = 0 ns`) to eliminate overlaps.
 - **Emoji removal & documentation sync:** Removed all emojis across source code, tests, UI, and documentation (`README.md`, `JOURNAL.md`, `docs/BITACORA_ES.md`, `docs/DEPLOY_WINDOWS_ES.md`).
 - **Bibliography cleanup & PDF reference fixes:** Fixed legacy links in `scripts/generate_pdf_proposal.py` and `scripts/generate_executive_report.py` (`Galgóczi et al. 2024` DOI → `10.1088/2632-2153/ad64a7`, `Tanaka et al.` → `10.1038/ncomms4381` & `10.1038/s43586-023-00270-7`), regenerated both PDFs under `docs/`, removed the temporary audit section from `docs/BIBLIOGRAFIA_ES.md`, and replaced relative module paths with direct GitHub HTTPS links so links work cleanly inside Streamlit.
+
+---
+
+## Phase 9 — Realistic Volcanic Physics, 45k Dataset & PyTorch Residual DNN (`volcano-ml`, `2026-12-29`)
+
+**Goal:** Upgrade the `volcano-ml` branch into a physically realistic volcanic muography and machine-learning pipeline with sectioned milestone commits.
+
+**Implemented:**
+- **Milestone 1 (`a10dd61`):** Merged the 6 exact scintillator shapes and weighted-centroid tracking from `simple-geometry`, upgraded `LeadShield` (`muontoy/shield.py`) to support 1–N plates with Highland/Lynch–Dahl MCS and radiative energy loss, fixed the lead-shield pivot bug in `muontoy/simulate.py`, and wired per-layer gamma attenuation in `muontoy/background.py`. Verified: `64 passed`.
+- **Milestone 2 (`f9ad204`):** Implemented continuous coupled $(E, \theta)$ Guan et al. (2015) flux with Earth-curvature correction ($\cos\theta^*$) in `muontoy/source.py`, created `muontoy/volcano_model.py` with `ParametricVolcano3D` (`cotopaxi_3d`, `antisana_3d`) and multi-format loaders (`.asc`, `.csv`, `.xyz`, `.npz`, `.npy`, `.tif/.tiff`, `.obj`, `.stl`), added `propagate_muon_through_rock()` in `muontoy/volcano.py`, and created `configs/volcano_cotopaxi_ml.yaml`. Verified: `69 passed`.
+- **Milestone 3 (`8c3736d`):** Created `muontoy/features.py` (16 physical observables including front/rear `kink_angle_deg`, multiplicity, energy asymmetry, and signed `ToF`) and `muontoy/dataset.py` (fast 5-class generator with independent-RNG 70/15/15 splits across `signal_volcano_muon`, `soft_scattered_muon`, `backward_sky_muon`, `gamma_compton_em`, `accidental_sipm_noise`). Generated `datasets/volcano_ml_45k` (31,500 train / 6,750 val / 6,750 test). Verified: `71 passed`.
+- **Milestone 4 (PyTorch training & benchmarks):** Replaced synthetic DNN weights with CUDA-ready `MuonResidualDNN` (`BCEWithLogitsLoss`, `AdamW`, cosine schedule, early stopping, temperature calibration), trained on 45k events (CPU wheel `torch 2.13.0+cpu`; host GPU is GTX 1650 4 GB), and benchmarked against `HistGradientBoostingClassifier` (GBDT) and tuned Classical Cuts. Results on 6,750 test events:
+  - **PyTorch Residual DNN:** `ROC-AUC = 0.9660`, `PR-AUC = 0.9582`, `F1 = 0.8784`, `Brier = 0.0737`, `ECE = 0.0064`, Bkg. Rej. @95% = **`82.62%`**.
+  - **GBDT (`HistGradientBoosting`):** `ROC-AUC = 0.9654`, `PR-AUC = 0.9575`, `F1 = 0.8768`, `Brier = 0.0743`, `ECE = 0.0143`, Bkg. Rej. @95% = **`82.06%`**.
+  - **Classical Cuts:** `ROC-AUC = 0.7416`, `PR-AUC = 0.7268`, `F1 = 0.5369`, `Brier = 0.2169`, `ECE = 0.1123`, Bkg. Rej. @95% = **`15.65%`**.
+  - Saved `models/muon_dnn_volcano.pt` and `models/ml_evaluation_report.json`. Verified: `74 passed`.
+- **Milestone 5 (UI & bibliography):** Added 6-shape 3D meshes, multi-plate Pb visualization, `cotopaxi_ml_3d` preset, **"Mapa 3D / Cargar Modelo"** sub-tab with multi-format uploader, and **"Evaluación ML (PyTorch)"** benchmark panel in `app.py` / `muontoy/ui_plots.py`. Expanded `docs/BIBLIOGRAFIA_ES.md` and `docs/referencias.bib` from 34 to **38 verified references** (`guan2015`, `pagano2021ecomug`, `niess2018pumas`, `lundberg2017shap`).

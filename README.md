@@ -3,8 +3,18 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-52%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-74%20passed-brightgreen)
+![Branch](https://img.shields.io/badge/branch-volcano--ml-informational)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
+
+---
+
+## Repository Branches
+
+| Branch | Purpose | Dependencies |
+| --- | --- | --- |
+| **`volcano-ml`** *(this branch)* | Full volcanic muography & ML simulator: 6 scintillator shapes, multi-plate Pb shield, continuous Guan-2015 flux, 3D heterogeneous volcano with multi-format loader, 45k dataset generator, PyTorch Residual DNN trained & benchmarked vs. GBDT and classical cuts. | Adds PyTorch, scikit-learn, Pillow, ReportLab |
+| **`simple-geometry`** | Lightweight, faithful zero-PyTorch simulator focused purely on comparing 6 scintillator geometries. | NumPy, SciPy, Matplotlib, Plotly, Streamlit |
 
 ---
 
@@ -12,19 +22,37 @@ A modular, pure-Python Monte Carlo simulator for designing and characterizing **
 
 Building a physical muon telescope requires committing to scintillator bar geometries, photosensor models, shielding, and trigger electronics. **muontoy** simulates the full detection chain event by event in NumPy/SciPy (with an optional PyTorch DNN background filter) so designs can be benchmarked, scanned, and verified before hardware procurement.
 
-### Full Simulation Chain
+## Full Simulation Chain (`volcano-ml`)
 
-1. **Source Generation (`muontoy/source.py`)** — Cosmic-ray flux sampled via inverse-CDF transform of $I(\theta) \propto \cos^n(\theta)$ with a power-law energy spectrum and Monte Carlo event weights, or a monoenergetic vertical test beam.
-2. **3D Detector Geometry (`muontoy/geometry.py`)** — Configurable crossed `X-Y-X-Y` scintillator bar planes or 2D tile arrays with exact analytical ray-box (slab method) path lengths.
-3. **Energy Loss (`muontoy/energy_loss.py`)** — Dual model supporting constant MIP + Gaussian straggling or **asymmetric Landau fluctuations** (Chambers–Mallows–Stuck algorithm for $\alpha = 1, \beta = 1$ stable distributions) capturing $\delta$-ray tails in thin scintillators (`default: landau`).
-4. **Scintillation & Optics (`muontoy/materials.py`, `muontoy/light.py`)** — Material presets (`EJ200`, `BC408`), Poisson photon yield (~10,000 photons/MeV), exponential bulk attenuation, and multinomial splitting to SiPM-coupled ends.
-5. **Realistic SiPM Response (`muontoy/sipm.py`)** — Calibrated to the laboratory's **onsemi `MicroFC-60035-SMT-TA`** C-Series datasheet: 18,980 microcells ($6 \times 6\text{ mm}^2$, $35\ \mu\text{m}$ pitch), temperature-dependent dark count rate (DCR ~1.2 MHz at 21 °C, $V_{\text{br}}$ shift $+21.5\text{ mV}/^\circ\text{C}$), prompt optical crosstalk (~12%), afterpulsing (~2%), and non-linear microcell saturation.
-6. **Volcanic Background & Shielding (`muontoy/background.py`, `muontoy/shield.py`)** — Natural gamma/radon environmental background presets (`cotopaxi`, `antisana`, `basalt`, `fumarole_radon`, `laboratory`) and passive lead shielding (default 2.0 cm Pb plate between middle layers).
-7. **Coincidence Trigger & Accidental Rate (`muontoy/trigger.py`)** — Multi-layer time-coincidence trigger with configurable photoelectron threshold and coincidence window, plus analytical combinatorial accidental rate estimation.
-8. **3D Track Reconstruction (`muontoy/tracking.py`)** — Independent least-squares linear fits in crossed `X–Z` and `Y–Z` planes, reconstructing $(\theta_{\text{reco}}, \phi_{\text{reco}})$ and 3D angular resolution $\Delta\psi$.
-9. **Deep Learning Background Filter (`muontoy/ml.py`)** — PyTorch DNN event classifier (`MuonDeepClassifier`) evaluating 7 topological/physical features to separate transmitted muons from spurious noise, inspired by Galgóczi et al. (2024).
-10. **Volcanic Base Muography Mode (`muontoy/volcano.py`)** — Quasi-horizontal flux ($\theta \sim 80^\circ\text{--}90^\circ$), topographic tilt optimization ($+5^\circ$ to $+15^\circ$), rock opacity attenuation, and Fast-Output Time-of-Flight (ToF, ~300 ps jitter) upward/backward rejection.
-11. **Parameter Scans & Diagnostics (`muontoy/scan.py`, `muontoy/output.py`)** — Automated sweeps over geometry and trigger parameters, saving `events.npz`, `summary.json`, and 7 diagnostic plots (`geometry_3d.png`, `theta_distribution.png`, `edep_spectrum.png`, `pe_spectrum.png`, `hit_map.png`, `energy_vs_pe.png`, `angular_resolution.png`).
+1. **Source Generation (`muontoy/source.py`)** — Classic $\cos^n(\theta)$ cosmic rays, vertical test beam, or **continuous coupled $(E,\theta)$ Guan et al. (2015) flux** accounting for Earth curvature ($\cos\theta^*$) and low-energy muon decay near the horizon.
+2. **6 Interchangeable Scintillator Geometries (`muontoy/geometry.py`)** — Rectangular bars, square tiles, interlocking triangular bars (`triangular_bars`, MURAVES/MINOS style), solid/hollow cylinders (`tubes`), square pyramids/frustums (`pyramids`), and honeycomb hexagons (`hexagons`) with exact 3D ray-solid intersections and volumes.
+3. **Energy Loss (`muontoy/energy_loss.py`)** — Constant/Gaussian or **asymmetric Landau fluctuations** (Chambers–Mallows–Stuck algorithm, `default: landau`).
+4. **Scintillation & Optics (`muontoy/materials.py`, `muontoy/light.py`)** — `EJ200` and `BC408`, Poisson yield (~10,000 ph/MeV), bulk attenuation, and multinomial splitting to SiPM-coupled ends.
+5. **Realistic SiPM Response (`muontoy/sipm.py`)** — **onsemi `MicroFC-60035-SMT-TA`** (18,980 microcells, thermal DCR, 12% optical crosstalk, 2% afterpulsing, saturation).
+6. **Multi-Plate Lead Shield & Volcanic Background (`muontoy/shield.py`, `muontoy/background.py`)** — Supports 0 to $N$ Pb plates along ray travel order (with exact advance to `z = z_Pb` removing the old pivot artifact), Highland/Lynch–Dahl MCS, radiative loss term, and per-layer gamma attenuation (`cotopaxi`, `antisana`, `basalt`, `fumarole_radon`, `laboratory`).
+7. **3D Heterogeneous Volcano & Multi-Format Loader (`muontoy/volcano.py`, `muontoy/volcano_model.py`)** — `ParametricVolcano3D` (dense basement + andesitic edifice + low-density conduit/chamber) plus loaders for `.asc`, `.csv`, `.xyz`, `.npz`, `.npy`, `.tif/.tiff`, `.obj`, and `.stl` (DEM, voxel 3D, and triangular mesh via Möller–Trumbore), with Groom et al. (2001) stochastic rock propagation.
+8. **16-Feature Dataset Pipeline (`muontoy/features.py`, `muontoy/dataset.py`)** — Stratified 70/15/15 `train/val/test` splits across 5 populations (`signal_volcano_muon`, `soft_scattered_muon`, `backward_sky_muon`, `gamma_compton_em`, `accidental_sipm_noise`) using independent RNG streams.
+9. **PyTorch Residual DNN & Benchmarks (`muontoy/ml.py`, `scripts/train_ml.py`)** — CUDA-ready `MuonResidualDNN` (`BCEWithLogitsLoss`, `AdamW`, cosine schedule, temperature calibration) benchmarked against `HistGradientBoostingClassifier` (GBDT) and tuned Classical Cuts, with Permutation ΔAUC and Integrated Gradients interpretability.
+10. **Interactive Streamlit App (`app.py`, `muontoy/ui_plots.py`)** — Dual Book/Lab modes, live 3D 6-shape & multi-plate Pb preview, Volcanic Planner with **"Mapa 3D / Cargar Modelo"** file uploader, and **"Evaluación ML (PyTorch)"** benchmark panel.
+
+### ML Benchmark Results (45,000 events, `configs/volcano_cotopaxi_ml.yaml`, test split `6,750` events)
+
+| Model | ROC-AUC | PR-AUC | F1 | Brier | ECE | Bkg. Rej. @95% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **PyTorch Residual DNN** | **0.9660** | **0.9582** | **0.8784** | **0.0737** | **0.0064** | **82.62%** |
+| GBDT (`HistGradientBoosting`) | 0.9654 | 0.9575 | 0.8768 | 0.0743 | 0.0143 | 82.06% |
+| Classical Cuts ($\chi^2$ + ToF + kink) | 0.7416 | 0.7268 | 0.5369 | 0.2169 | 0.1123 | 15.65% |
+
+Top features by Integrated Gradients: `n_fired_layers` (19.8%), `kink_angle_deg` (18.8%), `chi2_3d` (10.6%), `pe_total` (10.4%), `total_edep_mev` (9.5%).
+
+### Dataset & Training CLI (CUDA-ready)
+
+```bash
+python -m muontoy dataset --config configs/volcano_cotopaxi_ml.yaml --events 45000 --seed 42 --out datasets/volcano_ml_45k
+python scripts/train_ml.py --dataset datasets/volcano_ml_45k --out models --device auto
+```
+
+> **Note for NVIDIA GPUs (e.g., GTX 1650):** `train_ml.py` uses CUDA automatically whenever `torch.cuda.is_available()` is `True`. If your Python environment has a `+cpu` PyTorch wheel, install the matching CUDA build from https://pytorch.org/get-started/locally/ and re-run with `--device cuda`.
 
 ---
 
@@ -107,7 +135,7 @@ python scripts/analyze_run.py --dir results/default
 
 ```bash
 python -m pytest -q
-# 52 passed
+# 74 passed
 ```
 
 The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, and end-to-end smoke runs.
@@ -171,7 +199,7 @@ See [`JOURNAL.md`](JOURNAL.md) for the full chronological engineering journal ac
 
 ## References
 
-A full verified catalog of **34 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
+A full verified catalog of **38 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
 
 - onsemi (SensL), *C-Series Silicon Photomultipliers (`MICROC-SERIES-D.PDF`)* — `MicroFC-60035-SMT-TA` parameters.
 - Galgóczi, G., Albrecht, G., Hamar, G., & Varga, D. (2024). *Background suppression for volcano muography with machine learning*. Machine Learning: Science and Technology, 5(3), 035032. DOI: [10.1088/2632-2153/ad64a7](https://doi.org/10.1088/2632-2153/ad64a7).
