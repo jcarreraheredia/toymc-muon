@@ -15,6 +15,7 @@ Lundberg & Lee (2017, SHAP):
 from __future__ import annotations
 
 import json
+import time
 import warnings
 from pathlib import Path
 from typing import Any
@@ -365,6 +366,138 @@ def compute_feature_importance(
     }
 
 
+def extract_layer_activations(
+    model: MuonResidualDNN,
+    x_raw: np.ndarray,
+    scaler_mean: np.ndarray,
+    scaler_std: np.ndarray,
+    temperature: float,
+    device: torch.device,
+    top_k: int = 12,
+) -> dict[str, Any]:
+    """Ejecuta un paso forward real y captura activaciones intermedias para animación."""
+    raw = np.asarray(x_raw, dtype=np.float32)
+    zscore = ((raw - scaler_mean) / (scaler_std + 1e-6)).astype(np.float32)
+    x_t = torch.from_numpy(zscore).unsqueeze(0).to(device)
+
+    model.eval()
+    with torch.no_grad():
+        h_proj = model.input_layer(x_t)
+        h_b1_delta = model.blocks[0].block(h_proj)
+        h_b1 = model.blocks[0].act(h_proj + h_b1_delta)
+        if len(model.blocks) >= 2:
+            h_b2_delta = model.blocks[1].block(h_b1)
+            h_b2 = model.blocks[1].act(h_b1 + h_b2_delta)
+        else:
+            h_b2_delta = torch.zeros_like(h_b1)
+            h_b2 = h_b1
+        logit = float(model.head(h_b2).squeeze().item())
+
+    prob = float(np.clip(_sigmoid_np(np.array([logit / max(temperature, 1e-3)]))[0], 0.0, 1.0))
+
+    def _pick(t: torch.Tensor, k: int) -> list[float]:
+        arr = t.squeeze(0).detach().cpu().numpy().astype(float)
+        return [round(float(v), 4) for v in arr[:k]]
+
+    return {
+        "raw_features": [round(float(v), 4) for v in raw],
+        "zscore_features": [round(float(v), 4) for v in zscore],
+        "proj_activations": _pick(h_proj, top_k),
+        "res1_activations": _pick(h_b1, top_k),
+        "res1_delta_norm": round(float(torch.linalg.norm(h_b1_delta).item()), 4),
+        "res2_activations": _pick(h_b2, top_k),
+        "res2_delta_norm": round(float(torch.linalg.norm(h_b2_delta).item()), 4),
+        "logit": round(logit, 4),
+        "temperature": round(float(temperature), 4),
+        "prob": round(prob, 4),
+    }
+
+
+def _train_single_dnn(
+    X_tr_n: np.ndarray,
+    y_train: np.ndarray,
+    X_va_n: np.ndarray,
+    y_val: np.ndarray,
+    hidden_dim: int,
+    n_blocks: int,
+    dropout: float,
+    epochs: int,
+    batch_size: int,
+    lr: float,
+    dev: torch.device,
+    seed: int,
+    patience: int = 8,
+) -> tuple[MuonResidualDNN, dict[str, list[float]], float]:
+    torch.manual_seed(seed)
+    if dev.type == "cuda":
+        torch.cuda.manual_seed_all(seed)
+
+    # Tensores residentes directamente en VRAM/RAM (evita stall de DataLoader pin_memory en Windows CUDA)
+    n_tr = int(X_tr_n.shape[0])
+    bs = min(int(batch_size), max(n_tr, 1))
+    X_tr_t = torch.from_numpy(X_tr_n).to(dev)
+    y_tr_t = torch.from_numpy(y_train.astype(np.float32)).to(dev)
+    val_x_t = torch.from_numpy(X_va_n).to(dev)
+    val_y_t = torch.from_numpy(y_val.astype(np.float32)).to(dev)
+
+    model = MuonResidualDNN(
+        input_dim=X_tr_n.shape[1],
+        hidden_dim=hidden_dim,
+        n_blocks=n_blocks,
+        dropout=dropout,
+    ).to(dev)
+    criterion = nn.BCEWithLogitsLoss()
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
+
+    best_val_loss = float("inf")
+    best_state: dict[str, torch.Tensor] | None = None
+    no_improve = 0
+    history: dict[str, list[float]] = {"train_loss": [], "val_loss": []}
+
+    for _epoch in range(epochs):
+        model.train()
+        perm = torch.randperm(n_tr, device=dev)
+        running = 0.0
+        n_seen = 0
+        for start in range(0, n_tr, bs):
+            idx = perm[start : start + bs]
+            if idx.numel() < 2:
+                continue
+            bx = X_tr_t[idx]
+            by = y_tr_t[idx]
+            optimizer.zero_grad(set_to_none=True)
+            logits = model(bx)
+            loss = criterion(logits, by)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
+            optimizer.step()
+            running += float(loss.item()) * idx.numel()
+            n_seen += idx.numel()
+        scheduler.step()
+
+        model.eval()
+        with torch.no_grad():
+            val_logits_t = model(val_x_t)
+            val_loss = float(criterion(val_logits_t, val_y_t).item())
+
+        history["train_loss"].append(running / max(n_seen, 1))
+        history["val_loss"].append(val_loss)
+        if val_loss < best_val_loss - 1e-5:
+            best_val_loss = val_loss
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            no_improve = 0
+        else:
+            no_improve += 1
+            if no_improve >= patience:
+                break
+
+    if best_state is not None:
+        model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
+    model.eval()
+    return model, history, float(best_val_loss)
+
+
 def _load_dataset_bundle(dataset_dir_or_dict: str | Path | dict[str, Any]) -> dict[str, Any]:
     if isinstance(dataset_dir_or_dict, dict):
         return dataset_dir_or_dict
@@ -373,7 +506,7 @@ def _load_dataset_bundle(dataset_dir_or_dict: str | Path | dict[str, Any]) -> di
     data = np.load(npz_path, allow_pickle=True)
     meta_path = (p / "metadata.json") if p.is_dir() else p.parent / "metadata.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
-    return {
+    out: dict[str, Any] = {
         "X_train": data["X_train"].astype(np.float32),
         "y_train": data["y_train"].astype(np.int64),
         "subtype_train": data["subtype_train"].astype(np.int64),
@@ -386,6 +519,42 @@ def _load_dataset_bundle(dataset_dir_or_dict: str | Path | dict[str, Any]) -> di
         "feature_names": [str(x) for x in data["feature_names"].tolist()] if "feature_names" in data.files else list(FEATURE_NAMES),
         "metadata": meta,
     }
+    if "geometry_names" in data.files:
+        out["geometry_names"] = [str(x) for x in data["geometry_names"].tolist()]
+    for split in ("train", "val", "test"):
+        k = f"geometry_{split}"
+        if k in data.files:
+            out[k] = data[k].astype(np.int64)
+    return out
+
+
+def _per_geometry_scores(
+    y_test: np.ndarray,
+    geom_test: np.ndarray,
+    geom_names: list[str],
+    probs_map: dict[str, tuple[np.ndarray, np.ndarray]],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    from sklearn.metrics import average_precision_score, brier_score_loss, f1_score, roc_auc_score
+
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for gid, gname in enumerate(geom_names):
+        mask = geom_test == gid
+        if int(np.sum(mask)) < 4 or len(np.unique(y_test[mask])) < 2:
+            continue
+        yg = y_test[mask]
+        out[gname] = {}
+        for mkey, (scores, preds) in probs_map.items():
+            sg = scores[mask]
+            pg = preds[mask]
+            out[gname][mkey] = {
+                "n_test": int(np.sum(mask)),
+                "roc_auc": float(roc_auc_score(yg, sg)),
+                "pr_auc": float(average_precision_score(yg, sg)),
+                "f1": float(f1_score(yg, pg, zero_division=0)),
+                "brier": float(brier_score_loss(yg, np.clip(sg, 0.0, 1.0))),
+                "bkg_rej_at_95_eff": _bkg_rejection_at_sig_eff(yg, sg, 0.95),
+            }
+    return out
 
 
 def train_and_benchmark(
@@ -393,21 +562,28 @@ def train_and_benchmark(
     output_dir: str | Path = "models",
     device: str = "auto",
     epochs: int = 40,
-    batch_size: int = 256,
+    batch_size: int = 512,
     lr: float = 1.5e-3,
     hidden_dim: int = 64,
     n_blocks: int = 2,
     dropout: float = 0.15,
     seed: int = 42,
+    run_cv: bool = False,
+    run_logo: bool = False,
+    verbose: bool = True,
 ) -> dict[str, Any]:
     """Entrena `MuonResidualDNN`, `HistGradientBoostingClassifier` y cortes clásicos."""
     from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.metrics import f1_score, roc_auc_score
+    from sklearn.model_selection import StratifiedKFold
 
+    t0 = time.perf_counter()
     torch.manual_seed(seed)
     np.random.seed(seed)
     dev = resolve_device(device)
     if dev.type == "cuda":
         torch.cuda.manual_seed_all(seed)
+        torch.cuda.reset_peak_memory_stats(dev)
 
     bundle = _load_dataset_bundle(dataset_dir_or_dict)
     X_train = bundle["X_train"]
@@ -418,6 +594,10 @@ def train_and_benchmark(
     y_test = bundle["y_test"]
     subtype_test = bundle["subtype_test"]
     feature_names = list(bundle["feature_names"])
+    geom_names = list(bundle.get("geometry_names", []))
+    geom_train = bundle.get("geometry_train")
+    geom_val = bundle.get("geometry_val")
+    geom_test = bundle.get("geometry_test")
 
     # Escalador Z-score ajustado ÚNICAMENTE sobre train (sin fuga de datos)
     scaler_mean = np.mean(X_train, axis=0).astype(np.float32)
@@ -429,69 +609,16 @@ def train_and_benchmark(
     X_te_n = ((X_test - scaler_mean) / scaler_std).astype(np.float32)
 
     # 1. PyTorch Residual DNN (CUDA-ready)
-    pin = dev.type == "cuda"
-    train_ds = TensorDataset(torch.from_numpy(X_tr_n), torch.from_numpy(y_train.astype(np.float32)))
-    train_loader = DataLoader(train_ds, batch_size=min(batch_size, max(len(train_ds), 1)), shuffle=True, pin_memory=pin, drop_last=(len(train_ds) > batch_size))
+    if verbose:
+        print(f"[1/5] Entrenando MuonResidualDNN en {dev}...", flush=True)
+    model, history, best_val_loss = _train_single_dnn(
+        X_tr_n, y_train, X_va_n, y_val,
+        hidden_dim=hidden_dim, n_blocks=n_blocks, dropout=dropout,
+        epochs=epochs, batch_size=batch_size, lr=lr, dev=dev, seed=seed,
+    )
 
-    val_x_t = torch.from_numpy(X_va_n).to(dev, non_blocking=pin)
-    val_y_t = torch.from_numpy(y_val.astype(np.float32)).to(dev, non_blocking=pin)
-    test_x_t = torch.from_numpy(X_te_n).to(dev, non_blocking=pin)
-
-    model = MuonResidualDNN(
-        input_dim=len(feature_names),
-        hidden_dim=hidden_dim,
-        n_blocks=n_blocks,
-        dropout=dropout,
-    ).to(dev)
-
-    criterion = nn.BCEWithLogitsLoss()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
-
-    best_val_loss = float("inf")
-    best_state: dict[str, torch.Tensor] | None = None
-    patience = 8
-    no_improve = 0
-    history: dict[str, list[float]] = {"train_loss": [], "val_loss": []}
-
-    for _epoch in range(epochs):
-        model.train()
-        running = 0.0
-        n_seen = 0
-        for bx, by in train_loader:
-            bx = bx.to(dev, non_blocking=pin)
-            by = by.to(dev, non_blocking=pin)
-            optimizer.zero_grad(set_to_none=True)
-            logits = model(bx)
-            loss = criterion(logits, by)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
-            optimizer.step()
-            running += float(loss.item()) * len(by)
-            n_seen += len(by)
-        scheduler.step()
-
-        model.eval()
-        with torch.no_grad():
-            val_logits_t = model(val_x_t)
-            val_loss = float(criterion(val_logits_t, val_y_t).item())
-
-        history["train_loss"].append(running / max(n_seen, 1))
-        history["val_loss"].append(val_loss)
-
-        if val_loss < best_val_loss - 1e-5:
-            best_val_loss = val_loss
-            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-            no_improve = 0
-        else:
-            no_improve += 1
-            if no_improve >= patience:
-                break
-
-    if best_state is not None:
-        model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
-
-    model.eval()
+    val_x_t = torch.from_numpy(X_va_n).to(dev)
+    test_x_t = torch.from_numpy(X_te_n).to(dev)
     with torch.no_grad():
         val_logits = model(val_x_t).cpu().numpy()
         test_logits = model(test_x_t).cpu().numpy()
@@ -511,6 +638,8 @@ def train_and_benchmark(
     )
 
     # 2. GBDT (HistGradientBoostingClassifier)
+    if verbose:
+        print("[2/5] Entrenando GBDT + cortes clásicos...", flush=True)
     gbdt = HistGradientBoostingClassifier(
         max_iter=200,
         learning_rate=0.07,
@@ -530,13 +659,136 @@ def train_and_benchmark(
     cls_metrics = _evaluate_predictions(y_test, subtype_test, test_scores_cls, test_preds_cls, 0.5)
     cls_metrics["cut_params"] = cut_params
 
+    # 4. Métricas desglosadas por geometría (si existen)
+    per_geom: dict[str, dict[str, dict[str, Any]]] = {}
+    if geom_test is not None and geom_names:
+        per_geom = _per_geometry_scores(
+            y_test,
+            geom_test,
+            geom_names,
+            {
+                "residual_dnn": (test_probs_dnn, test_preds_dnn),
+                "gbdt": (test_probs_gbdt, test_preds_gbdt),
+                "classical_cuts": (test_scores_cls, test_preds_cls),
+            },
+        )
+
+    # 5. Validación cruzada estratificada (3 folds)
+    cv_summary: dict[str, Any] | None = None
+    if run_cv:
+        if verbose:
+            print("[3/5] Validación cruzada (3-fold)...", flush=True)
+        X_cv = np.concatenate([X_train, X_val], axis=0)
+        y_cv = np.concatenate([y_train, y_val], axis=0)
+        skf = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)
+        fold_rows: list[dict[str, float]] = []
+        for f_idx, (tr_i, va_i) in enumerate(skf.split(X_cv, y_cv)):
+            fm = np.mean(X_cv[tr_i], axis=0).astype(np.float32)
+            fs = np.std(X_cv[tr_i], axis=0).astype(np.float32)
+            fs = np.where(fs < 1e-6, 1.0, fs).astype(np.float32)
+            m_f, _, _ = _train_single_dnn(
+                ((X_cv[tr_i] - fm) / fs).astype(np.float32),
+                y_cv[tr_i],
+                ((X_cv[va_i] - fm) / fs).astype(np.float32),
+                y_cv[va_i],
+                hidden_dim=hidden_dim, n_blocks=n_blocks, dropout=dropout,
+                epochs=min(epochs, 20), batch_size=batch_size, lr=lr, dev=dev, seed=seed + f_idx + 1, patience=5,
+            )
+            with torch.no_grad():
+                pl = m_f(torch.from_numpy(((X_cv[va_i] - fm) / fs).astype(np.float32)).to(dev)).cpu().numpy()
+            pp = _sigmoid_np(pl)
+            fold_rows.append(
+                {
+                    "fold": f_idx + 1,
+                    "roc_auc": float(roc_auc_score(y_cv[va_i], pp)),
+                    "f1": float(f1_score(y_cv[va_i], (pp >= 0.5).astype(int), zero_division=0)),
+                }
+            )
+        aucs = [r["roc_auc"] for r in fold_rows]
+        f1s = [r["f1"] for r in fold_rows]
+        cv_summary = {
+            "n_folds": 3,
+            "roc_auc_mean": float(np.mean(aucs)),
+            "roc_auc_std": float(np.std(aucs)),
+            "f1_mean": float(np.mean(f1s)),
+            "f1_std": float(np.std(f1s)),
+            "folds": fold_rows,
+        }
+
+    # 6. Leave-One-Geometry-Out (generalización a forma nunca vista)
+    logo_results: dict[str, dict[str, Any]] = {}
+    if run_logo and geom_train is not None and geom_val is not None and geom_test is not None and len(geom_names) >= 2:
+        if verbose:
+            print(f"[4/5] Validación Leave-One-Geometry-Out ({len(geom_names)} formas)...", flush=True)
+        for gid, gname in enumerate(geom_names):
+            tr_m = geom_train != gid
+            va_m = geom_val != gid
+            te_m = geom_test == gid
+            if int(np.sum(te_m)) < 4 or len(np.unique(y_test[te_m])) < 2:
+                continue
+            lm = np.mean(X_train[tr_m], axis=0).astype(np.float32)
+            ls = np.std(X_train[tr_m], axis=0).astype(np.float32)
+            ls = np.where(ls < 1e-6, 1.0, ls).astype(np.float32)
+            m_l, _, _ = _train_single_dnn(
+                ((X_train[tr_m] - lm) / ls).astype(np.float32),
+                y_train[tr_m],
+                ((X_val[va_m] - lm) / ls).astype(np.float32),
+                y_val[va_m],
+                hidden_dim=hidden_dim, n_blocks=n_blocks, dropout=dropout,
+                epochs=min(epochs, 18), batch_size=batch_size, lr=lr, dev=dev, seed=seed + 100 + gid, patience=5,
+            )
+            with torch.no_grad():
+                ll = m_l(torch.from_numpy(((X_test[te_m] - lm) / ls).astype(np.float32)).to(dev)).cpu().numpy()
+            lp = _sigmoid_np(ll)
+            lpred = (lp >= 0.5).astype(int)
+            logo_results[gname] = {
+                "n_test": int(np.sum(te_m)),
+                "roc_auc": float(roc_auc_score(y_test[te_m], lp)),
+                "f1": float(f1_score(y_test[te_m], lpred, zero_division=0)),
+                "bkg_rej_at_95_eff": _bkg_rejection_at_sig_eff(y_test[te_m], lp, 0.95),
+            }
+
+    # 7. Trazas reales de activación capa por capa para el visualizador animado
+    sig_candidates = np.where(y_test == 1)[0]
+    bkg_candidates = np.where((y_test == 0) & ((subtype_test == 1) | (subtype_test == 3)))[0]
+    if len(bkg_candidates) == 0:
+        bkg_candidates = np.where(y_test == 0)[0]
+    sig_idx = int(sig_candidates[int(np.argmax(test_probs_dnn[sig_candidates]))]) if len(sig_candidates) else 0
+    bkg_idx = int(bkg_candidates[int(np.argmin(test_probs_dnn[bkg_candidates]))]) if len(bkg_candidates) else 0
+    sig_trace = extract_layer_activations(model, X_test[sig_idx], scaler_mean, scaler_std, temperature, dev)
+    sig_trace["subtype_name"] = SUBTYPE_NAMES.get(int(subtype_test[sig_idx]), "signal_volcano_muon")
+    if geom_test is not None and geom_names:
+        sig_trace["geometry_name"] = geom_names[int(geom_test[sig_idx])]
+    bkg_trace = extract_layer_activations(model, X_test[bkg_idx], scaler_mean, scaler_std, temperature, dev)
+    bkg_trace["subtype_name"] = SUBTYPE_NAMES.get(int(subtype_test[bkg_idx]), "background")
+    if geom_test is not None and geom_names:
+        bkg_trace["geometry_name"] = geom_names[int(geom_test[bkg_idx])]
+
+    n_params = int(sum(p.numel() for p in model.parameters()))
+    training_seconds = float(time.perf_counter() - t0)
+    cuda_peak_mb = float(torch.cuda.max_memory_allocated(dev) / (1024.0 * 1024.0)) if dev.type == "cuda" else 0.0
+
     report: dict[str, Any] = {
         "device_used": str(dev),
         "cuda_available": bool(torch.cuda.is_available()),
         "cuda_device_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         "torch_version": torch.__version__,
+        "training_seconds": round(training_seconds, 2),
+        "cuda_peak_memory_mb": round(cuda_peak_mb, 2),
         "seed": int(seed),
         "feature_names": feature_names,
+        "trained_geometries": geom_names if geom_names else [str(bundle.get("metadata", {}).get("geometry_kind", "triangular_bars"))],
+        "architecture_spec": {
+            "class_name": "MuonResidualDNN",
+            "input_dim": len(feature_names),
+            "hidden_dim": int(hidden_dim),
+            "n_blocks": int(n_blocks),
+            "dropout": float(dropout),
+            "activation": "SiLU",
+            "total_params": n_params,
+            "temperature": float(temperature),
+            "threshold": float(dnn_thr),
+        },
         "dataset_summary": {
             "n_train": int(len(X_train)),
             "n_val": int(len(X_val)),
@@ -549,10 +801,16 @@ def train_and_benchmark(
             "gbdt": gbdt_metrics,
             "classical_cuts": cls_metrics,
         },
+        "per_geometry_metrics": per_geom,
+        "cv_summary": cv_summary,
+        "logo_generalization": logo_results,
         "feature_importance": importances,
         "training_history": history,
+        "sample_traces": {"signal": sig_trace, "background": bkg_trace},
     }
 
+    if verbose:
+        print("[5/5] Guardando checkpoint y reporte...", flush=True)
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     ckpt_path = out_path / "muon_dnn_volcano.pt"
@@ -570,7 +828,9 @@ def train_and_benchmark(
             "temperature": float(temperature),
             "threshold": float(dnn_thr),
             "feature_names": feature_names,
+            "trained_geometries": report["trained_geometries"],
             "device_trained": str(dev),
+            "cuda_device_name": report["cuda_device_name"],
             "roc_auc_test": float(dnn_metrics["roc_auc"]),
         },
         ckpt_path,

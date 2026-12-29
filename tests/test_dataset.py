@@ -51,3 +51,22 @@ def test_cli_dataset_subcommand(tmp_path: Path) -> None:
     ])
     assert rc == 0
     assert (out_dir / "dataset.npz").exists()
+
+
+def test_generate_multigeometry_dataset(tmp_path: Path) -> None:
+    from muontoy.dataset import GEOMETRY_ORDER, generate_multigeometry_dataset
+
+    out_dir = tmp_path / "mg_ds"
+    bundle = generate_multigeometry_dataset(
+        n_events_per_geometry=60,
+        signal_fraction=0.45,
+        seed=17,
+        output_dir=out_dir,
+        show_progress=False,
+    )
+    assert tuple(bundle["geometry_names"]) == GEOMETRY_ORDER
+    assert bundle["X_train"].shape[1] == 16
+    assert set(int(v) for v in np.unique(bundle["geometry_test"])) == set(range(len(GEOMETRY_ORDER)))
+    total = len(bundle["y_train"]) + len(bundle["y_val"]) + len(bundle["y_test"])
+    assert total == 60 * len(GEOMETRY_ORDER)
+    assert (out_dir / "dataset.npz").exists()

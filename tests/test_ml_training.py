@@ -65,3 +65,35 @@ def test_mini_train_and_benchmark_and_inference(tmp_path: Path) -> None:
     cfg["ml_filter"]["model_path"] = str(ckpt)
     sim_res = simulate(cfg, n_events=40, seed=11, show_progress=False)
     assert sim_res["summary"]["ml_model_loaded"] == "residual_dnn"
+
+
+def test_multigeometry_metrics_cv_and_layer_activations(tmp_path: Path) -> None:
+    from muontoy.dataset import generate_multigeometry_dataset
+    from muontoy.ml import extract_layer_activations
+
+    bundle = generate_multigeometry_dataset(
+        n_events_per_geometry=80,
+        signal_fraction=0.45,
+        seed=55,
+        geometries=("bars", "triangular_bars", "tubes"),
+        show_progress=False,
+    )
+    out_dir = tmp_path / "mg_models"
+    res = train_and_benchmark(bundle, output_dir=out_dir, device="auto", epochs=5, batch_size=64, seed=42, run_cv=True)
+    rep = res["report"]
+    assert set(rep["per_geometry_metrics"].keys()) == {"bars", "triangular_bars", "tubes"}
+    assert rep["cv_summary"] is not None
+    assert rep["cv_summary"]["n_folds"] == 3
+    assert "signal" in rep["sample_traces"] and "background" in rep["sample_traces"]
+    sig = rep["sample_traces"]["signal"]
+    assert len(sig["raw_features"]) == 16
+    assert len(sig["proj_activations"]) == 12
+    assert 0.0 <= sig["prob"] <= 1.0
+
+    # Verificar extract_layer_activations directamente
+    ckpt = torch.load(res["checkpoint_path"], map_location="cpu", weights_only=False)
+    net = MuonResidualDNN(input_dim=ckpt["input_dim"], hidden_dim=ckpt["hidden_dim"], n_blocks=ckpt["n_blocks"])
+    net.load_state_dict(ckpt["state_dict"])
+    act = extract_layer_activations(net, bundle["X_test"][0], ckpt["scaler_mean"], ckpt["scaler_std"], ckpt["temperature"], torch.device("cpu"))
+    assert len(act["res1_activations"]) == 12
+    assert len(act["res2_activations"]) == 12

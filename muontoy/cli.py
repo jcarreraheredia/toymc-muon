@@ -273,6 +273,17 @@ def build_parser() -> argparse.ArgumentParser:
         default="datasets/volcano_ml_45k",
         help="Carpeta de salida para dataset.npz, metadata.json y sample_preview.csv.",
     )
+    dataset_parser.add_argument(
+        "--all-geometries",
+        action="store_true",
+        help="Generar dataset unificado con las 6 geometrías de centelladores.",
+    )
+    dataset_parser.add_argument(
+        "--events-per-geometry",
+        type=int,
+        default=10000,
+        help="Eventos por geometría cuando se usa --all-geometries (por defecto 10000).",
+    )
 
     train_parser = subparsers.add_parser(
         "train-ml", help="Entrenar MuonResidualDNN (PyTorch) y comparar contra GBDT y cortes clásicos."
@@ -284,6 +295,8 @@ def build_parser() -> argparse.ArgumentParser:
     train_parser.add_argument("--batch-size", type=int, default=256)
     train_parser.add_argument("--lr", type=float, default=1.5e-3)
     train_parser.add_argument("--seed", type=int, default=42)
+    train_parser.add_argument("--cv", action="store_true", help="Ejecutar validación cruzada estratificada (3 folds).")
+    train_parser.add_argument("--logo", action="store_true", help="Ejecutar validación Leave-One-Geometry-Out.")
 
     return parser
 
@@ -303,6 +316,8 @@ def main(argv: list[str] | None = None) -> int:
             batch_size=args.batch_size,
             lr=args.lr,
             seed=args.seed,
+            run_cv=bool(args.cv),
+            run_logo=bool(args.logo),
         )
         rep = out["report"]
         print(f"Entrenamiento completado en {rep['device_used']} -> {out['checkpoint_path']}")
@@ -312,19 +327,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "dataset":
-        from .dataset import generate_ml_dataset
+        from .dataset import generate_ml_dataset, generate_multigeometry_dataset
 
-        config = load_config(Path(args.config))
         out_dir = Path(args.out)
-        print(f"\nGenerando dataset ML volcánico ({args.events} eventos) en {out_dir}...")
-        bundle = generate_ml_dataset(
-            config,
-            n_events=args.events,
-            signal_fraction=args.signal_fraction,
-            seed=args.seed,
-            output_dir=out_dir,
-            show_progress=True,
-        )
+        if args.all_geometries:
+            print(f"\nGenerando dataset multi-geometría ({args.events_per_geometry} eventos x 6 formas) en {out_dir}...")
+            bundle = generate_multigeometry_dataset(
+                n_events_per_geometry=args.events_per_geometry,
+                signal_fraction=args.signal_fraction,
+                seed=args.seed,
+                output_dir=out_dir,
+                show_progress=True,
+            )
+        else:
+            config = load_config(Path(args.config))
+            print(f"\nGenerando dataset ML volcánico ({args.events} eventos) en {out_dir}...")
+            bundle = generate_ml_dataset(
+                config,
+                n_events=args.events,
+                signal_fraction=args.signal_fraction,
+                seed=args.seed,
+                output_dir=out_dir,
+                show_progress=True,
+            )
         meta = bundle["metadata"]
         print(f"Listo: train={meta['n_train']}, val={meta['n_val']}, test={meta['n_test']}")
         print(f"Subtipos: {meta['subtype_counts']}")

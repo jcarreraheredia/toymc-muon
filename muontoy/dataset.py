@@ -714,3 +714,219 @@ def generate_ml_dataset(
                 ])
 
     return bundle
+
+
+# ---------------------------------------------------------------------------
+# Dataset unificado multi-geometría (las 6 formas de centelladores)
+# ---------------------------------------------------------------------------
+
+GEOMETRY_ORDER: tuple[str, ...] = (
+    "bars",
+    "triangular_bars",
+    "tubes",
+    "pyramids",
+    "hexagons",
+    "tiles",
+)
+
+GEOMETRY_ID_MAP: dict[int, str] = {i: name for i, name in enumerate(GEOMETRY_ORDER)}
+
+_GEOMETRY_YAML_MAP: dict[str, str] = {
+    "bars": "default.yaml",
+    "triangular_bars": "triangular_bars.yaml",
+    "tubes": "tubes.yaml",
+    "pyramids": "pyramids.yaml",
+    "hexagons": "hexagons.yaml",
+    "tiles": "tiles.yaml",
+}
+
+
+def build_volcano_geometry_config(
+    geometry_kind: str,
+    base_volcano_cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Construye una config volcánica completa para cualquiera de las 6 geometrías.
+
+    Normaliza las capas a z = [0, 15, 30, 45] cm e intercala 3 placas de plomo de 2 cm
+    en z = [7.5, 22.5, 37.5] cm, manteniendo la misma física del Cotopaxi, flujo
+    Guan-2015, MicroFC-60035 a 0 °C, Landau y ToF de 300 ps.
+    """
+    import copy
+    from .config import load_config
+
+    kind = str(geometry_kind).lower().strip()
+    if kind not in _GEOMETRY_YAML_MAP:
+        raise ValueError(f"Geometría desconocida: {kind!r}. Opciones: {sorted(_GEOMETRY_YAML_MAP.keys())}")
+
+    root = Path(__file__).resolve().parents[1]
+    base_cfg = copy.deepcopy(base_volcano_cfg) if base_volcano_cfg is not None else load_config(root / "configs" / "volcano_cotopaxi_ml.yaml")
+    shape_cfg = load_config(root / "configs" / _GEOMETRY_YAML_MAP[kind])
+
+    # Tomar 4 capas de la forma objetivo y normalizar sus cotas z
+    raw_layers = copy.deepcopy(shape_cfg["detector"]["layers"])
+    while len(raw_layers) < 4:
+        raw_layers.append(copy.deepcopy(raw_layers[-1]))
+    raw_layers = raw_layers[:4]
+    z_targets = [45.0, 30.0, 15.0, 0.0]
+    for idx, (layer, z_cm) in enumerate(zip(raw_layers, z_targets)):
+        layer["z_cm"] = float(z_cm)
+        layer["name"] = f"{kind[:3].upper()}{idx + 1}"
+
+    cfg = copy.deepcopy(base_cfg)
+    cfg["detector"]["layers"] = raw_layers
+    cfg["detector"]["material"] = "EJ200"
+    cfg["energy_loss"]["model"] = "landau"
+    cfg["sipm"]["noise_enabled"] = True
+    cfg["sipm"]["temperature_c"] = 0.0
+    cfg["lead_shield"] = {
+        "enabled": True,
+        "thickness_cm": 2.0,
+        "z_cm": 22.5,
+        "plates": [
+            {"z_cm": 37.5, "thickness_cm": 2.0},
+            {"z_cm": 22.5, "thickness_cm": 2.0},
+            {"z_cm": 7.5, "thickness_cm": 2.0},
+        ],
+    }
+    cfg.setdefault("volcano_mode", {}).update(
+        {
+            "enabled": True,
+            "target": "cotopaxi",
+            "model_type": "parametric_3d",
+            "detector_position_m": [-2300.0, 0.0, 1050.0],
+            "tilt_deg": 18.0,
+            "tof_filter": True,
+            "fast_output_ps": 300.0,
+        }
+    )
+    cfg.setdefault("environmental_background", {}).update(
+        {"enabled": True, "environment": "cotopaxi"}
+    )
+    return cfg
+
+
+def generate_multigeometry_dataset(
+    n_events_per_geometry: int = 10000,
+    signal_fraction: float = 0.45,
+    seed: int = 42,
+    output_dir: str | Path | None = None,
+    geometries: tuple[str, ...] | list[str] | None = None,
+    show_progress: bool = True,
+) -> dict[str, Any]:
+    """Genera un dataset unificado cubriendo las 6 geometrías de centelladores.
+
+    Cada geometría recibe su propia semilla independiente y split estratificado
+    70/15/15 antes de concatenar y mezclar cada split de manera determinista.
+    """
+    geom_list = tuple(str(g).lower().strip() for g in (geometries or GEOMETRY_ORDER))
+    if not geom_list:
+        raise ValueError("Debe especificarse al menos una geometría.")
+
+    from .config import load_config
+
+    root = Path(__file__).resolve().parents[1]
+    base_volcano_cfg = load_config(root / "configs" / "volcano_cotopaxi_ml.yaml")
+
+    ss = np.random.SeedSequence(seed)
+    child_seeds = ss.spawn(len(geom_list) + 1)
+    shuffle_rng = np.random.default_rng(child_seeds[-1])
+
+    acc: dict[str, list[np.ndarray]] = {
+        "X_train": [], "y_train": [], "subtype_train": [], "geometry_train": [],
+        "X_val": [], "y_val": [], "subtype_val": [], "geometry_val": [],
+        "X_test": [], "y_test": [], "subtype_test": [], "geometry_test": [],
+    }
+    subtype_totals: dict[str, int] = {name: 0 for name in SUBTYPE_NAMES.values()}
+    geom_counts: dict[str, int] = {}
+
+    for g_id, (g_name, cseed) in enumerate(zip(geom_list, child_seeds[:-1])):
+        g_cfg = build_volcano_geometry_config(g_name, base_volcano_cfg)
+        g_seed = int(cseed.generate_state(1)[0])
+        if show_progress:
+            print(f"\n[{g_id + 1}/{len(geom_list)}] Geometría: {g_name} ({n_events_per_geometry} eventos, seed={g_seed})")
+        sub_bundle = generate_ml_dataset(
+            g_cfg,
+            n_events=n_events_per_geometry,
+            signal_fraction=signal_fraction,
+            seed=g_seed,
+            output_dir=None,
+            show_progress=show_progress,
+        )
+        for split in ("train", "val", "test"):
+            n_s = len(sub_bundle[f"y_{split}"])
+            acc[f"X_{split}"].append(sub_bundle[f"X_{split}"])
+            acc[f"y_{split}"].append(sub_bundle[f"y_{split}"])
+            acc[f"subtype_{split}"].append(sub_bundle[f"subtype_{split}"])
+            acc[f"geometry_{split}"].append(np.full(n_s, g_id, dtype=np.int64))
+        for k, v in sub_bundle["metadata"]["subtype_counts"].items():
+            subtype_totals[k] = subtype_totals.get(k, 0) + int(v)
+        geom_counts[g_name] = int(n_events_per_geometry)
+
+    out_arrays: dict[str, np.ndarray] = {}
+    for split in ("train", "val", "test"):
+        X_s = np.concatenate(acc[f"X_{split}"], axis=0)
+        y_s = np.concatenate(acc[f"y_{split}"], axis=0)
+        sub_s = np.concatenate(acc[f"subtype_{split}"], axis=0)
+        geo_s = np.concatenate(acc[f"geometry_{split}"], axis=0)
+        perm = shuffle_rng.permutation(len(y_s))
+        out_arrays[f"X_{split}"] = X_s[perm]
+        out_arrays[f"y_{split}"] = y_s[perm]
+        out_arrays[f"subtype_{split}"] = sub_s[perm]
+        out_arrays[f"geometry_{split}"] = geo_s[perm]
+
+    n_total = int(len(out_arrays["y_train"]) + len(out_arrays["y_val"]) + len(out_arrays["y_test"]))
+    metadata: dict[str, Any] = {
+        "n_events": n_total,
+        "n_events_per_geometry": int(n_events_per_geometry),
+        "n_train": int(len(out_arrays["y_train"])),
+        "n_val": int(len(out_arrays["y_val"])),
+        "n_test": int(len(out_arrays["y_test"])),
+        "signal_fraction": float(signal_fraction),
+        "seed": int(seed),
+        "feature_names": list(FEATURE_NAMES),
+        "subtype_names": {str(k): v for k, v in SUBTYPE_NAMES.items()},
+        "subtype_counts": subtype_totals,
+        "geometry_names": list(geom_list),
+        "geometry_counts": geom_counts,
+        "lead_n_plates": 3,
+        "lead_thickness_total_cm": 6.0,
+        "volcano_target": "cotopaxi",
+        "volcano_model_type": "parametric_3d",
+    }
+
+    bundle: dict[str, Any] = {
+        **out_arrays,
+        "feature_names": list(FEATURE_NAMES),
+        "geometry_names": list(geom_list),
+        "metadata": metadata,
+    }
+
+    if output_dir is not None:
+        out_path = Path(output_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            out_path / "dataset.npz",
+            **out_arrays,
+            feature_names=np.array(FEATURE_NAMES, dtype=object),
+            geometry_names=np.array(geom_list, dtype=object),
+        )
+        (out_path / "metadata.json").write_text(
+            json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        preview_rows = min(200, len(out_arrays["y_train"]))
+        with (out_path / "sample_preview.csv").open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow([*FEATURE_NAMES, "label", "subtype_id", "subtype_name", "geometry_id", "geometry_name"])
+            for idx in range(preview_rows):
+                sid = int(out_arrays["subtype_train"][idx])
+                gid = int(out_arrays["geometry_train"][idx])
+                writer.writerow([
+                    *[f"{float(v):.5f}" for v in out_arrays["X_train"][idx]],
+                    int(out_arrays["y_train"][idx]),
+                    sid,
+                    SUBTYPE_NAMES[sid],
+                    gid,
+                    geom_list[gid],
+                ])
+
+    return bundle
