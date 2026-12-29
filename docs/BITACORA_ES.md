@@ -302,3 +302,7 @@ El proyecto se dividió en dos ramas independientes en GitHub (`jcarreraheredia/
      - Implementados `altitude_overburden_g_cm2`, `altitude_muon_flux_factor` (Hebbeker & Timmermans 2002) y `altitude_em_background_factor` con identidad exacta `1.0` a nivel del mar (`0 m`).
      - Integrado `source.altitude_m` (`0–6000 m`, `4500 m` en Cotopaxi) en `config.py`, `simulate.py`, `background.py`, `volcano.py`, `cli.py` (`--altitude-m`), sidebar y Planificador Volcán de Streamlit (`app.py`, `ui_plots.py`).
      - Añadida referencia `[hebbeker2002]` (**39 referencias**), pruebas en `tests/test_altitude.py` (**`87 passed`**).
+  10. **Bloque 2 (Fase 13) — Inversión tomográfica 2D regularizada (2026-12-29):**
+      - Creado `muontoy/tomography.py` (`integrated_guan2015_flux_table`, `simulate_muography_campaign`, `invert_density_2d`) con regularización Tikhonov / MAP y acoplamiento opcional de 11 estaciones gravimétricas.
+      - Integrada pestaña **"Inversión Tomográfica 2D"** en el Planificador Volcán (`app.py`, `make_tomography_inversion_figure` en `muontoy/ui_plots.py`) con descarga CSV y subcomando CLI `python -m muontoy invert`.
+      - Añadida referencia `[tarantola2005]` (**40 referencias**) y pruebas en `tests/test_tomography.py` (**`92 passed`**).

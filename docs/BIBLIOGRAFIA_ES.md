@@ -1,7 +1,7 @@
 # Bibliografía del Proyecto `toymc_muon`
 
 **Última actualización:** 2026-12-29
-**Archivo BibTeX complementario:** [`referencias.bib`](https://github.com/jcarreraheredia/toymc-muon/blob/main/docs/referencias.bib) (39 referencias listas para LaTeX / Overleaf / Zotero)
+**Archivo BibTeX complementario:** [`referencias.bib`](https://github.com/jcarreraheredia/toymc-muon/blob/main/docs/referencias.bib) (40 referencias listas para LaTeX / Overleaf / Zotero)
 
 Este documento reúne toda la bibliografía técnica, científica y de instrumentación que respalda los modelos físicos, numéricos y experimentales implementados en `toymc_muon`.
 
@@ -24,7 +24,7 @@ Este documento reúne toda la bibliografía técnica, científica y de instrumen
 | [`muontoy/shield.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/shield.py) | Placa de plomo (`X_0 = 0.56 cm`, `dE/dx = 12.7 MeV/cm`), atenuación gamma y dispersión múltiple de Coulomb (Highland) | `highland1975`, `lynch1991`, `navas2024pdg`, `derrico2022muraves` |
 | [`muontoy/background.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/background.py) | Fondo gamma natural ($^{40}\text{K}$, $^{238}\text{U}$, $^{232}\text{Th}$, $^{208}\text{Tl}$ a `2.61 MeV`, $^{222}\text{Rn}$) y rocas de Cotopaxi/Antisana | `iaea2003`, `knoll2010`, `hall2008cotopaxi`, `hall2017antisana`, `bourdon2002antisana`, `nishiyama2014noise` |
 | [`muontoy/ml.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/ml.py), [`muontoy/features.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/features.py) | Red neuronal residual PyTorch (16 features, CUDA-ready), benchmarks GBDT/cortes clásicos e interpretabilidad (Integrated Gradients / permutación) | `galgoczi2024mlst`, `galgoczi2024jais`, `lundberg2017shap` |
-| [`muontoy/volcano.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/volcano.py), [`muontoy/volcano_model.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/volcano_model.py) | Opacidad en roca ($-dE/dX = a + bE$), volcán 3D heterogéneo + cargador multi-formato (DEM/voxel/malla), ToF bidireccional, exposición modular y gravimetría conjunta | `groom2001`, `niess2018pumas`, `lesparre2010`, `marteau2012`, `jourde2013`, `tanaka2009`, `tanaka2014`, `tanaka2023primer`, `bonechi2020`, `nishiyama2014joint`, `blakely1995`, `vesgaramirez2020`, `penarodriguez2022` |
+| [`muontoy/volcano.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/volcano.py), [`muontoy/volcano_model.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/volcano_model.py), [`muontoy/tomography.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/tomography.py) | Opacidad en roca ($-dE/dX = a + bE$), volcán 3D heterogéneo + cargador multi-formato (DEM/voxel/malla), ToF bidireccional, exposición modular, gravimetría conjunta e inversión tomográfica 2D regularizada (Tikhonov/MAP) | `groom2001`, `niess2018pumas`, `lesparre2010`, `marteau2012`, `jourde2013`, `tanaka2009`, `tanaka2014`, `tanaka2023primer`, `bonechi2020`, `nishiyama2014joint`, `blakely1995`, `tarantola2005`, `vesgaramirez2020`, `penarodriguez2022` |
 
 ---
 
@@ -84,6 +84,7 @@ Este documento reúne toda la bibliografía técnica, científica y de instrumen
 
 - **`[nishiyama2014joint]`** R. Nishiyama, H. Y. Tanaka, S. Okubo, H. Oshima, H. K. M. Tanaka, & T. Maekawa. *Integrated processing of muon radiography and gravity anomaly data toward the realization of high-resolution 3-D density structural analysis of volcanoes: Case study of Showa-Shinzan lava dome, Usu, Japan*. **Journal of Geophysical Research: Solid Earth**, 119(1), 699–710 (2014). DOI: [10.1002/2013JB010234](https://doi.org/10.1002/2013JB010234). *(Metodología de inversión conjunta de muografía y anomalías gravimétricas).*
 - **`[blakely1995]`** R. J. Blakely. *Potential Theory in Gravity and Magnetic Applications*. Cambridge University Press (1995). ISBN: 978-0-521-57547-8. DOI: [10.1017/CBO9780511549816](https://doi.org/10.1017/CBO9780511549816). *(Expresiones analíticas de anomalía de placa de Bouguer y esfera enterrada usadas en `GravimetryCoupling`).*
+- **`[tarantola2005]`** A. Tarantola. *Inverse Problem Theory and Methods for Model Parameter Estimation*. Society for Industrial and Applied Mathematics (SIAM) (2005). ISBN: 978-0-89871-572-9. DOI: [10.1137/1.9780898717921](https://doi.org/10.1137/1.9780898717921). *(Marco bayesiano / MAP con regularización Tikhonov aplicado a la inversión tomográfica 2D de densidad en `muontoy/tomography.py`).*
 
 ---
 

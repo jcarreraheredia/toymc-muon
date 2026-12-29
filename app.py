@@ -44,6 +44,11 @@ from muontoy.source import (
     altitude_muon_flux_factor,
     altitude_overburden_g_cm2,
 )
+from muontoy.tomography import (
+    ML_FILTER_PRESETS,
+    invert_density_2d,
+    simulate_muography_campaign,
+)
 from muontoy.ui_plots import (
     ACCENT_AMBER,
     ACCENT_BLUE,
@@ -74,6 +79,7 @@ from muontoy.ui_plots import (
     make_theta_figure,
     make_tilt_opacity_figure,
     make_tof_figure,
+    make_tomography_inversion_figure,
     make_volcano_opacity_map_figure,
     summarize_activated_scintillators,
 )
@@ -1169,8 +1175,15 @@ def _render_volcano_planner() -> None:
     m3.metric("Precisión densidad", f"±{exp_res['density_precision_pct']:.2f}%", f"{exp_res['expected_muon_counts']:,.0f} muones")
     m4.metric("DCR en montaña", f"{dcr_mtn:.0f} kHz", f"{temp_mtn:+.0f} °C")
 
-    t_op, t_map3d, t_tof, t_exp, t_grav = st.tabs(
-        ["Topografía y Opacidad", "Mapa 3D / Cargar Modelo", "Tiempo de Vuelo (ToF)", "Exposición Modular", "Acoplamiento Gravimétrico"]
+    t_op, t_map3d, t_inv, t_tof, t_exp, t_grav = st.tabs(
+        [
+            "Topografía y Opacidad",
+            "Mapa 3D / Cargar Modelo",
+            "Inversión Tomográfica 2D",
+            "Tiempo de Vuelo (ToF)",
+            "Exposición Modular",
+            "Acoplamiento Gravimétrico",
+        ]
     )
     with t_op:
         st.plotly_chart(make_tilt_opacity_figure(volcano, density, tilt_deg), width="stretch")
@@ -1227,6 +1240,78 @@ def _render_volcano_planner() -> None:
             width="stretch",
         )
         st.caption("La zona más clara/menos densa alrededor de acimut 0° refleja el conducto y cámara magmática de baja densidad en el modelo 3D heterogéneo.")
+    with t_inv:
+        ic1, ic2, ic3, ic4 = st.columns([1.4, 1.0, 1.2, 0.7])
+        inv_filter = ic1.selectbox(
+            "Filtro de fondo ML",
+            options=list(ML_FILTER_PRESETS.keys()),
+            format_func=lambda k: ML_FILTER_PRESETS[k]["label"],
+            key="inv_filter_mode",
+        )
+        inv_lambda = ic2.slider("Suavizado Tikhonov λ", 0.1, 8.0, 1.5, 0.1, key="inv_lambda")
+        inv_grav = ic3.checkbox("Acoplar gravimetría conjunta (Nishiyama 2014)", value=False, key="inv_use_grav")
+        inv_seed = int(ic4.number_input("Semilla", value=42, step=1, key="inv_seed"))
+
+        inv_campaign = simulate_muography_campaign(
+            active_model,
+            origin_m=[-det_x_m, 0.0, det_z_m],
+            exposure_months=float(months),
+            panel_area_m2=1.0,
+            n_panels=int(n_panels),
+            altitude_m=float(volc_alt_m),
+            filter_mode=inv_filter,
+            seed=inv_seed,
+        )
+        inv_res = invert_density_2d(
+            inv_campaign,
+            smoothing_lambda=float(inv_lambda),
+            use_gravimetry=bool(inv_grav),
+            seed=inv_seed,
+        )
+        im = inv_res["metrics"]
+        im1, im2, im3, im4 = st.columns(4)
+        im1.metric(
+            "RMSE invertido",
+            f"{im['rmse_inverted_g_cm3']:.3f} g/cm³",
+            f"Crudo: {im['rmse_raw_g_cm3']:.3f} g/cm³",
+            delta_color="inverse",
+        )
+        im2.metric("Correlación r", f"{im['pearson_r']:.3f}", f"σ post. media: {im['mean_posterior_sigma_g_cm3']:.2f}")
+        im3.metric(
+            "SNR conducto",
+            f"{im['conduit_snr_sigma']:.1f} σ",
+            "Detectado" if im["conduit_detected"] else "Débil (< 3σ)",
+        )
+        im4.metric("Muones útiles", f"{im['total_signal_counts']:,.0f}", f"Fondo res.: {im['total_bkg_counts']:,.0f}")
+
+        st.plotly_chart(make_tomography_inversion_figure(inv_res), width="stretch")
+        st.caption(
+            "La inversión 2D regularizada (Tikhonov / MAP) recupera la zona de baja densidad del conducto central "
+            "a partir de conteos Poisson con fondo residual según el clasificador ML seleccionado. "
+            f"Contraste conducto − flanco: **{im['density_contrast_g_cm3']:+.2f} g/cm³**."
+        )
+        inv_rows = []
+        for i_el, el_v in enumerate(inv_res["elev_deg"]):
+            for j_az, az_v in enumerate(inv_res["azim_deg"]):
+                if not inv_res["rock_mask"][i_el, j_az]:
+                    continue
+                inv_rows.append(
+                    {
+                        "elev_deg": round(float(el_v), 2),
+                        "azim_deg": round(float(az_v), 2),
+                        "rho_true_g_cm3": round(float(inv_res["true_density_g_cm3"][i_el, j_az]), 4),
+                        "rho_inverted_g_cm3": round(float(inv_res["inverted_density_g_cm3"][i_el, j_az]), 4),
+                        "anomaly_g_cm3": round(float(inv_res["anomaly_g_cm3"][i_el, j_az]), 4),
+                        "sigma_post_g_cm3": round(float(inv_res["posterior_sigma_g_cm3"][i_el, j_az]), 4),
+                    }
+                )
+        st.download_button(
+            "Descargar malla invertida (CSV)",
+            pd.DataFrame(inv_rows).to_csv(index=False),
+            "inversion_tomografica_2d.csv",
+            "text/csv",
+            width="stretch",
+        )
     with t_tof:
         st.plotly_chart(make_tof_figure(tof_dist_cm, fast_ps), width="stretch")
         st.caption("La separación entre las campanas forward (+Δt) y backward (−Δt) permite rechazar muones que entran por la espalda del detector.")

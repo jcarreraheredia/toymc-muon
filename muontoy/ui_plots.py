@@ -2101,3 +2101,61 @@ def make_ml_per_geometry_figure(report: dict[str, Any]) -> go.Figure:
     layout["yaxis"]["range"] = [0.5, 1.02]
     fig.update_layout(**layout)
     return fig
+
+
+def make_tomography_inversion_figure(inv_res: dict[str, Any]) -> go.Figure:
+    """Cuadrícula 2x2 de inversión tomográfica 2D: verdadera, invertida, anomalía y sigma."""
+    az = np.asarray(inv_res["azim_deg"], dtype=float)
+    el = np.asarray(inv_res["elev_deg"], dtype=float)
+    m = inv_res.get("metrics", {})
+
+    fig = make_subplots(
+        rows=2,
+        cols=2,
+        subplot_titles=(
+            "Densidad verdadera [g/cm³]",
+            f"Densidad invertida 2D [g/cm³] (r = {m.get('pearson_r', 0.0):.2f})",
+            "Anomalía recuperada Δρ [g/cm³]",
+            "Incertidumbre posterior σ [g/cm³]",
+        ),
+        horizontal_spacing=0.14,
+        vertical_spacing=0.16,
+    )
+
+    specs = [
+        (1, 1, inv_res["true_density_g_cm3"], "Viridis", 1.3, 3.0, "ρ", 0.445, 0.79),
+        (1, 2, inv_res["inverted_density_g_cm3"], "Viridis", 1.3, 3.0, "ρ̂", 1.01, 0.79),
+        (2, 1, inv_res["anomaly_g_cm3"], "RdBu", -0.9, 0.9, "Δρ", 0.445, 0.21),
+        (2, 2, inv_res["posterior_sigma_g_cm3"], "Plasma", 0.0, 0.6, "σ", 1.01, 0.21),
+    ]
+    for r, c, z_mat, cscale, zmin, zmax, cb_title, cbx, cby in specs:
+        fig.add_trace(
+            go.Heatmap(
+                x=az,
+                y=el,
+                z=z_mat,
+                colorscale=cscale,
+                zmin=zmin,
+                zmax=zmax,
+                colorbar=dict(title=cb_title, x=cbx, y=cby, len=0.38, thickness=14),
+                hovertemplate="Acimut: %{x:.1f}°<br>Elevación: %{y:.1f}°<br>" + cb_title + ": %{z:.2f} g/cm³<extra></extra>",
+            ),
+            row=r,
+            col=c,
+        )
+
+    fig.update_xaxes(title_text="Acimut [°]", row=2, col=1)
+    fig.update_xaxes(title_text="Acimut [°]", row=2, col=2)
+    fig.update_yaxes(title_text="Elevación [°]", row=1, col=1)
+    fig.update_yaxes(title_text="Elevación [°]", row=2, col=1)
+    fig.update_layout(
+        title=dict(
+            text="Inversión tomográfica 2D de densidad (Tikhonov / MAP)",
+            x=0.02,
+            font=dict(size=16, color=PRIMARY_BLUE),
+        ),
+        template="plotly_white",
+        height=720,
+        margin=dict(l=68, r=70, t=72, b=58),
+    )
+    return fig

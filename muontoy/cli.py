@@ -304,12 +304,81 @@ def build_parser() -> argparse.ArgumentParser:
     train_parser.add_argument("--cv", action="store_true", help="Ejecutar validación cruzada estratificada (3 folds).")
     train_parser.add_argument("--logo", action="store_true", help="Ejecutar validación Leave-One-Geometry-Out.")
 
+    invert_parser = subparsers.add_parser(
+        "invert", help="Ejecutar inversión tomográfica 2D regularizada de densidad volcánica."
+    )
+    invert_parser.add_argument("--volcano", default="cotopaxi", choices=["cotopaxi", "antisana"])
+    invert_parser.add_argument("--months", type=float, default=6.0)
+    invert_parser.add_argument("--panels", type=int, default=2)
+    invert_parser.add_argument("--altitude-m", type=float, default=4500.0)
+    invert_parser.add_argument(
+        "--filter-mode",
+        default="residual_dnn",
+        choices=["residual_dnn", "gbdt", "classical_cuts", "none"],
+    )
+    invert_parser.add_argument("--smoothing", type=float, default=1.5)
+    invert_parser.add_argument("--gravimetry", action="store_true")
+    invert_parser.add_argument("--seed", type=int, default=42)
+    invert_parser.add_argument("--out", default="results/inversion_demo")
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "invert":
+        import json
+        import numpy as np
+
+        from .tomography import invert_density_2d, simulate_muography_campaign
+        from .volcano_model import ParametricVolcano3D
+
+        model = (
+            ParametricVolcano3D.antisana_3d()
+            if args.volcano == "antisana"
+            else ParametricVolcano3D.cotopaxi_3d()
+        )
+        campaign = simulate_muography_campaign(
+            model,
+            exposure_months=float(args.months),
+            n_panels=int(args.panels),
+            altitude_m=float(args.altitude_m),
+            filter_mode=str(args.filter_mode),
+            seed=int(args.seed),
+        )
+        inv = invert_density_2d(
+            campaign,
+            smoothing_lambda=float(args.smoothing),
+            use_gravimetry=bool(args.gravimetry),
+            seed=int(args.seed),
+        )
+        out_dir = Path(args.out)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "inversion_summary.json").write_text(
+            json.dumps(inv["metrics"], indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        np.savez_compressed(
+            out_dir / "inversion_maps.npz",
+            elev_deg=inv["elev_deg"],
+            azim_deg=inv["azim_deg"],
+            rock_mask=inv["rock_mask"],
+            true_density_g_cm3=inv["true_density_g_cm3"],
+            raw_density_g_cm3=inv["raw_density_g_cm3"],
+            inverted_density_g_cm3=inv["inverted_density_g_cm3"],
+            anomaly_g_cm3=inv["anomaly_g_cm3"],
+            posterior_sigma_g_cm3=inv["posterior_sigma_g_cm3"],
+        )
+        m = inv["metrics"]
+        print(
+            f"Inversión 2D completada -> {out_dir}\n"
+            f"  RMSE crudo/invertido: {m['rmse_raw_g_cm3']:.3f} -> {m['rmse_inverted_g_cm3']:.3f} g/cm³\n"
+            f"  Correlación r:        {m['pearson_r']:.3f}\n"
+            f"  SNR conducto:         {m['conduit_snr_sigma']:.1f} sigma (detectado={m['conduit_detected']})"
+        )
+        return 0
 
     if args.command == "train-ml":
         from .ml import train_and_benchmark

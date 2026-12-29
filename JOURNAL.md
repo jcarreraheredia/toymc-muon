@@ -168,3 +168,11 @@ A chronological engineering log documenting the iterative design, physics modeli
 - **Config, CLI & presets:** Added validated `source.altitude_m` (`0–6000 m`, default `0.0` in `default.yaml`, `4500.0` in `volcano_cotopaxi_ml.yaml` and Cotopaxi presets), CLI `--altitude-m` override, and summary telemetry (`altitude_m`, `altitude_muon_factor`, `altitude_em_factor`).
 - **Streamlit UI:** Added prominent sidebar altitude slider (`0–6000 m`) with live atmospheric overburden / muon / EM multipliers, Volcanic Planner altitude slider wired into `ModularExposureEstimator` and `make_exposure_figure`, inline plain-language note, and `Altitud [m]` column in Session History.
 - **Bibliography & tests:** Added `[hebbeker2002]` (`39` verified references) and `tests/test_altitude.py` (5 tests covering sea-level identity, altitude/energy monotonicity, background/exposure scaling, validation, UI helpers & CLI `--altitude-m`, plus sidebar slider assertion in `tests/test_security.py`). Suite: **`87 passed`**.
+
+---
+
+## Phase 13 — Block 2: Regularized 2D Tomographic Density Inversion (2026-12-29)
+
+- **Forward & inverse module (`muontoy/tomography.py`):** Added `integrated_guan2015_flux_table()` (altitude-aware integral flux), `simulate_muography_campaign()` (Poisson signal + ML-suppressed residual background + systematic subtraction error), and `invert_density_2d()` (first-order Tikhonov / MAP sparse linear solve with optional 11-station joint gravimetry coupling and conduit SNR detection).
+- **UI & CLI:** Added `make_tomography_inversion_figure()` (2×2 Plotly heatmap grid) in `muontoy/ui_plots.py`, new **"Inversión Tomográfica 2D"** tab in the Volcanic Planner (`app.py`) with filter/smoothing/gravimetry controls and CSV export, and `python -m muontoy invert` CLI subcommand writing `inversion_summary.json` and `inversion_maps.npz` (`allow_pickle=False`).
+- **Bibliography & tests:** Added `[tarantola2005]` (`40` verified references) and `tests/test_tomography.py` (5 tests covering flux table monotonicity, Cotopaxi conduit recovery, ML filter improvement over unfiltered, joint gravimetry + exposure scaling, and Plotly/CLI outputs). Suite: **`92 passed`**.

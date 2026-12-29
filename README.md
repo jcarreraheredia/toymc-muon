@@ -3,7 +3,7 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-87%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-92%20passed-brightgreen)
 ![Branch](https://img.shields.io/badge/branch-main%20%3D%20volcano--ml-informational)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
@@ -30,7 +30,7 @@ Building a physical muon telescope requires committing to scintillator bar geome
 4. **Scintillation & Optics (`muontoy/materials.py`, `muontoy/light.py`)** — `EJ200` and `BC408`, Poisson yield (~10,000 ph/MeV), bulk attenuation, and multinomial splitting to SiPM-coupled ends.
 5. **Realistic SiPM Response (`muontoy/sipm.py`)** — **onsemi `MicroFC-60035-SMT-TA`** (18,980 microcells, thermal DCR, 12% optical crosstalk, 2% afterpulsing, saturation).
 6. **Multi-Plate Lead Shield & Volcanic Background (`muontoy/shield.py`, `muontoy/background.py`)** — Supports 0 to $N$ Pb plates along ray travel order (with exact advance to `z = z_Pb` removing the old pivot artifact), Highland/Lynch–Dahl MCS, radiative loss term, and per-layer gamma attenuation (`cotopaxi`, `antisana`, `basalt`, `fumarole_radon`, `laboratory`).
-7. **3D Heterogeneous Volcano & Multi-Format Loader (`muontoy/volcano.py`, `muontoy/volcano_model.py`)** — `ParametricVolcano3D` (dense basement + andesitic edifice + low-density conduit/chamber) plus loaders for `.asc`, `.csv`, `.xyz`, `.npz`, `.npy`, `.tif/.tiff`, `.obj`, and `.stl` (DEM, voxel 3D, and triangular mesh via Möller–Trumbore), with Groom et al. (2001) stochastic rock propagation.
+7. **3D Heterogeneous Volcano & Multi-Format Loader (`muontoy/volcano.py`, `muontoy/volcano_model.py`, `muontoy/tomography.py`)** — `ParametricVolcano3D` (dense basement + andesitic edifice + low-density conduit/chamber), loaders for `.asc`, `.csv`, `.xyz`, `.npz`, `.npy`, `.tif/.tiff`, `.obj`, and `.stl` (DEM, voxel 3D, and triangular mesh via Möller–Trumbore), Groom et al. (2001) stochastic rock propagation, and **regularized 2D Tikhonov / MAP tomographic density inversion (`muontoy invert`)** with optional joint gravimetry coupling (Tarantola 2005; Nishiyama et al. 2014).
 8. **16-Feature Dataset Pipeline (`muontoy/features.py`, `muontoy/dataset.py`)** — Stratified 70/15/15 `train/val/test` splits across 5 populations (`signal_volcano_muon`, `soft_scattered_muon`, `backward_sky_muon`, `gamma_compton_em`, `accidental_sipm_noise`) using independent RNG streams.
 9. **PyTorch Residual DNN & Benchmarks (`muontoy/ml.py`, `scripts/train_ml.py`)** — CUDA-ready `MuonResidualDNN` (`BCEWithLogitsLoss`, `AdamW`, cosine schedule, temperature calibration) benchmarked against `HistGradientBoostingClassifier` (GBDT) and tuned Classical Cuts, with Permutation ΔAUC and Integrated Gradients interpretability.
 10. **Interactive Streamlit App (`app.py`, `muontoy/ui_plots.py`)** — Dual Book/Lab modes, live 3D 6-shape & multi-plate Pb preview, sidebar controls for volcano placement `detector_position_m` `(x, y, z)` and `tilt_deg` with automatic `guan2015` zenith centering around `90° − tilt_deg`, Volcanic Planner with **"Mapa 3D / Cargar Modelo"** file uploader, and **"Evaluación ML (PyTorch)"** benchmark panel.
@@ -163,7 +163,7 @@ Reference runs (`500` events, `seed=12345`) for `volcano_cotopaxi_ml` (with live
 
 ```bash
 python -m pytest -q
-# 87 passed
+# 92 passed
 ```
 
 The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, end-to-end smoke runs, and security/robustness checks (`tests/test_security.py`).
@@ -210,7 +210,7 @@ toymc-muon/
 ├── results/                        # Curated v2.0 reference runs & index
 │   └── README.md
 ├── scripts/                        # Helper CLI, training & diagram scripts
-├── tests/                          # 87 automated pytest unit/physics/ML/security tests
+├── tests/                          # 92 automated pytest unit/physics/ML/security tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher
@@ -230,7 +230,7 @@ See [`JOURNAL.md`](JOURNAL.md) for the full chronological engineering journal ac
 
 ## References
 
-A full verified catalog of **39 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
+A full verified catalog of **40 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
 
 - onsemi (SensL), *C-Series Silicon Photomultipliers (`MICROC-SERIES-D.PDF`)* — `MicroFC-60035-SMT-TA` parameters.
 - Galgóczi, G., Albrecht, G., Hamar, G., & Varga, D. (2024). *Background suppression for volcano muography with machine learning*. Machine Learning: Science and Technology, 5(3), 035032. DOI: [10.1088/2632-2153/ad64a7](https://doi.org/10.1088/2632-2153/ad64a7).
