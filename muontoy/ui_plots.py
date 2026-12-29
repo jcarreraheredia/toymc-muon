@@ -193,15 +193,22 @@ def _events_to_columns(events: list[Any] | dict[str, np.ndarray]) -> dict[str, n
     }
 
 
-def _base_layout(title: str, xaxis_title: str = "", yaxis_title: str = "", height: int = 360) -> dict[str, Any]:
+def _base_layout(title: str, xaxis_title: str = "", yaxis_title: str = "", height: int = 380) -> dict[str, Any]:
     return dict(
-        title=dict(text=title, font=dict(size=15, color=PRIMARY_BLUE)),
-        xaxis_title=xaxis_title,
-        yaxis_title=yaxis_title,
+        title=dict(
+            text=title,
+            x=0.0,
+            xanchor="left",
+            y=0.97,
+            yanchor="top",
+            font=dict(size=14, color=PRIMARY_BLUE),
+        ),
+        xaxis=dict(title=xaxis_title, automargin=True),
+        yaxis=dict(title=yaxis_title, automargin=True),
         height=height,
         template="plotly_white",
-        margin=dict(l=48, r=24, t=52, b=46),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
+        margin=dict(l=64, r=36, t=64, b=88),
+        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="center", x=0.5),
     )
 
 
@@ -406,7 +413,7 @@ def _add_detector_geometry_traces(
             f"Tamaño: {box.size[0]:.1f}×{box.size[1]:.1f}×{box.size[2]:.1f} cm"
         )
         if is_hit:
-            hover += "<br><b>★ Activado por este evento</b>"
+            hover += "<br><b>Activado por este evento</b>"
 
         fig.add_trace(_cuboid_mesh(box.center, box.size, color, opacity, legend_name, hover, showlegend=show_leg))
 
@@ -611,19 +618,33 @@ def make_edep_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Figure:
             name="Eventos",
         )
     )
-    fig.add_vline(
+    fig.add_vline(x=mean_val, line_dash="solid", line_color=ACCENT_RED)
+    fig.add_vline(x=med_val, line_dash="dash", line_color=ACCENT_AMBER)
+    fig.add_annotation(
         x=mean_val,
-        line_dash="solid",
-        line_color=ACCENT_RED,
-        annotation_text=f"Media: {mean_val:.2f} MeV",
-        annotation_position="top right",
+        y=0.97,
+        xref="x",
+        yref="paper",
+        text=f"Media: {mean_val:.2f} MeV",
+        showarrow=False,
+        xanchor="left",
+        bgcolor="rgba(255,255,255,0.88)",
+        bordercolor=ACCENT_RED,
+        borderwidth=1,
+        font=dict(size=11, color=ACCENT_RED),
     )
-    fig.add_vline(
+    fig.add_annotation(
         x=med_val,
-        line_dash="dash",
-        line_color=ACCENT_AMBER,
-        annotation_text=f"Mediana: {med_val:.2f} MeV",
-        annotation_position="top left",
+        y=0.84,
+        xref="x",
+        yref="paper",
+        text=f"Mediana: {med_val:.2f} MeV",
+        showarrow=False,
+        xanchor="left",
+        bgcolor="rgba(255,255,255,0.88)",
+        bordercolor=ACCENT_AMBER,
+        borderwidth=1,
+        font=dict(size=11, color=ACCENT_AMBER),
     )
     fig.update_layout(**_base_layout("Energía depositada por evento", "Energía total [MeV]", "Cantidad de eventos"))
     return fig
@@ -840,19 +861,33 @@ def make_angular_res_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Fig
             name="Error Δψ",
         )
     )
-    fig.add_vline(
+    fig.add_vline(x=mean_val, line_dash="solid", line_color=ACCENT_RED)
+    fig.add_vline(x=med_val, line_dash="dash", line_color=PRIMARY_BLUE)
+    fig.add_annotation(
         x=mean_val,
-        line_dash="solid",
-        line_color=ACCENT_RED,
-        annotation_text=f"Media: {mean_val:.2f}°",
-        annotation_position="top right",
+        y=0.97,
+        xref="x",
+        yref="paper",
+        text=f"Media: {mean_val:.2f}°",
+        showarrow=False,
+        xanchor="left",
+        bgcolor="rgba(255,255,255,0.88)",
+        bordercolor=ACCENT_RED,
+        borderwidth=1,
+        font=dict(size=11, color=ACCENT_RED),
     )
-    fig.add_vline(
+    fig.add_annotation(
         x=med_val,
-        line_dash="dash",
-        line_color=PRIMARY_BLUE,
-        annotation_text=f"Mediana: {med_val:.2f}°",
-        annotation_position="top left",
+        y=0.84,
+        xref="x",
+        yref="paper",
+        text=f"Mediana: {med_val:.2f}°",
+        showarrow=False,
+        xanchor="left",
+        bgcolor="rgba(255,255,255,0.88)",
+        bordercolor=PRIMARY_BLUE,
+        borderwidth=1,
+        font=dict(size=11, color=PRIMARY_BLUE),
     )
     fig.update_layout(**_base_layout("Precisión angular del telescopio", "Error angular 3D Δψ [°]", "Trazas reconstruidas"))
     return fig
@@ -909,9 +944,16 @@ def make_tilt_opacity_figure(
             secondary_y=True,
         )
 
-    fig.update_layout(**_base_layout(f"Efecto de inclinar el telescopio ({volcano_name.title()})", "Inclinación sobre el horizonte [°]", height=370))
-    fig.update_yaxes(title_text="Espesor de roca [m]", secondary_y=False)
-    fig.update_yaxes(title_text="Energía mínima E_min [GeV]", type="log", secondary_y=True)
+    fig.update_layout(
+        **_base_layout(
+            f"Efecto de inclinar el telescopio ({volcano_name.title()})",
+            "Inclinación sobre el horizonte [°]",
+            height=430,
+        )
+    )
+    fig.update_layout(margin=dict(l=68, r=82, t=64, b=96), legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="center", x=0.5))
+    fig.update_yaxes(title_text="Espesor de roca [m]", automargin=True, secondary_y=False)
+    fig.update_yaxes(title_text="Energía mínima E_min [GeV]", type="log", automargin=True, secondary_y=True)
     return fig
 
 
@@ -950,15 +992,28 @@ def make_tof_figure(distance_cm: float, fast_output_ps: float) -> go.Figure:
             name=f"Por la espalda (-{mu:.2f} ns)",
         )
     )
-    fig.add_vline(x=0.0, line_dash="dot", line_color="#475569", annotation_text="Corte Δt = 0", annotation_position="top")
+    fig.add_vline(x=0.0, line_dash="dot", line_color="#475569")
+    fig.add_annotation(
+        xref="x",
+        yref="paper",
+        x=0.0,
+        y=0.95,
+        text="Corte Δt = 0 ns",
+        showarrow=False,
+        bgcolor="rgba(255,255,255,0.90)",
+        bordercolor="#CBD5E1",
+        borderwidth=1,
+        font=dict(size=11, color="#334155"),
+    )
     fig.update_layout(
         **_base_layout(
             f"Separación Tiempo de Vuelo (ToF): {n_sigmas:.1f}σ",
             "Δt = t_trasera − t_frontal [ns]",
             "Densidad de probabilidad",
-            height=370,
+            height=430,
         )
     )
+    fig.update_layout(margin=dict(l=68, r=36, t=64, b=96))
     return fig
 
 
@@ -1012,9 +1067,10 @@ def make_exposure_figure(
             "Precisión estadística en densidad vs. tiempo",
             "Meses de toma de datos",
             "Incertidumbre relativa δρ/ρ [%]",
-            height=370,
+            height=430,
         )
     )
+    fig.update_layout(margin=dict(l=68, r=36, t=64, b=96))
     fig.update_yaxes(rangemode="tozero")
     return fig
 
@@ -1044,9 +1100,10 @@ def make_gravimetry_figure(density_contrast: float, radius_m: float, depth_m: fl
             "Perfil gravimétrico de cámara magmática profunda",
             "Distancia horizontal al eje del volcán [km]",
             "Anomalía gravimétrica Δg [mGal]",
-            height=370,
+            height=430,
         )
     )
+    fig.update_layout(margin=dict(l=68, r=36, t=64, b=96))
     return fig
 
 
@@ -1093,11 +1150,12 @@ def make_scan_figure(scan_data: dict[str, Any]) -> go.Figure:
         **_base_layout(
             f"Compromiso diseño: Tasa vs. Nitidez al variar '{param}'",
             param,
-            height=410,
+            height=430,
         )
     )
-    fig.update_yaxes(title_text="Tasa estimada [Hz]", secondary_y=False)
-    fig.update_yaxes(title_text="Error angular medio [°] (menor = más nítido)", secondary_y=True)
+    fig.update_layout(margin=dict(l=68, r=82, t=64, b=96))
+    fig.update_yaxes(title_text="Tasa estimada [Hz]", automargin=True, secondary_y=False)
+    fig.update_yaxes(title_text="Error angular medio [°] (menor = más nítido)", automargin=True, secondary_y=True)
     return fig
 
 
@@ -1409,7 +1467,7 @@ def build_history_row(entry: dict[str, Any]) -> dict[str, Any]:
     rate = s.get("weighted_rate_hz")
     ang = s.get("mean_angular_resolution_deg")
     return {
-        "Ref": "⭐" if entry.get("is_reference") else "",
+        "Ref": "Ref" if entry.get("is_reference") else "",
         "ID": f"#{entry['run_id']}",
         "Hora": entry["timestamp"],
         "Escenario": entry["label"],

@@ -176,7 +176,7 @@ def test_multi_track_3d_and_history_row():
             "is_reference": True,
         }
     )
-    assert row["Ref"] == "⭐"
+    assert row["Ref"] == "Ref"
     assert row["ID"] == "#1"
     assert "Triggers" in row
 

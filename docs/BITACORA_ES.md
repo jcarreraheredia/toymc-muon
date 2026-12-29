@@ -4,6 +4,8 @@
 **Estado:** v1.0 completa (100% de tareas implementadas). `python -m pytest -q` → **33 passed**.
 **Objetivo del proyecto:** simulador Monte Carlo didáctico y riguroso de muones cósmicos atravesando centelladores plásticos con SiPMs, para comparar geometrías, reconstruir trazas y evaluar condiciones de trigger antes de construir un detector.
 
+> **Nota de vigencia:** esta bitácora cubre el historial hasta la versión v1.0 (`2026-11-08`). El registro actualizado de las Fases 3 a 7 (Ubuntu, ruido real SiPM `MicroFC-60035`, modo volcán, Landau por defecto, bibliografía verificada y app web Streamlit v1/v2) se mantiene en [`../JOURNAL.md`](../JOURNAL.md).
+
 > Esta bitácora es un resumen técnico de la conversación y del estado del proyecto.
 > La conversación completa sigue en el historial de sesiones de OpenCode.
 > Si retomas el proyecto, lee primero esto y el `README.md`.

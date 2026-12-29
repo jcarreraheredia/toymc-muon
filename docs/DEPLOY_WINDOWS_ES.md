@@ -1,6 +1,6 @@
 # Guía rápida de despliegue en Windows (MuonToy Web)
 
-Esta aplicación web de **MuonToy** está construida con **Streamlit + Plotly** para que cualquier persona pueda explorar el telescopio de muones en 3D y planificar campañas volcánicas desde el navegador.
+Esta aplicación web de **MuonToy** está construida con **Streamlit + Plotly** (`streamlit>=1.50`) e incluye dos modos: **Modo Libro (Guiado)** de 5 capítulos interactivos y **Modo Laboratorio (Libre)** con vista limpia, visor 3D multi-traza, historial de sesión y Planificador Volcánico en sub-pestañas de ancho completo.
 
 ---
 

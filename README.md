@@ -43,7 +43,8 @@ A dual-mode interactive web application (`app.py`) lets both newcomers and exper
 
 - **Book Mode (Guided):** 5 interactive chapters with progress bar and *Previous / Next* navigation covering cosmic-ray muons, scintillator/SiPM zoom, a live 300-muon demo, noise suppression (cold, Pb shield, ToF, ML), and Cotopaxi campaign exposure planning.
 - **Lab Mode (Free):** Clean initial workspace showing **3 KPIs**, the **3D Viewer**, and a segmented bottom panel bar (default: *Clean View*) that expands on demand into *Interpretation*, *Plots*, *Session History*, *Volcanic Planner*, *Design Scans*, *Saved Runs*, *Save / Export*, and *Glossary & Bibliography*.
-- **Session Configuration History:** Tracks every run in the current session with an automatic comparison table, one-click **Restore configuration**, and **⭐ Reference** selection showing live `Δ` deltas on the main KPIs.
+- **Session Configuration History:** Tracks every run in the current session with an automatic comparison table, one-click **Restore configuration**, and **Reference** selection showing live `Δ` deltas on the main KPIs.
+- **Full-Width Volcanic Planner & Clean Charts:** Four dedicated full-width sub-tabs (*Topografía y Opacidad*, *Tiempo de Vuelo (ToF)*, *Exposición Modular*, *Acoplamiento Gravimétrico*) with bottom-placed legends, generous margins for dual-axis labels, and a clean scientific interface free of emojis.
 - **Multi-Track & Single-Event 3D Viewer:** Toggle between *All tracks together* (color-coded by status; hover or click any track to inspect and illuminate all activated scintillators) and *Inspect 1 event* with live category counters (including ML-rejected events).
 - **Physics Fixes:** Deterministic PyTorch ML weight initialization (`muontoy/ml.py`) and realistic high-energy volcanic preset spectra (`150–6,000 GeV` for 800 m tilt, `1–15 TeV` for 2.5 km base).
 
@@ -166,7 +167,7 @@ toymc-muon/
 
 ## Development History
 
-See [`JOURNAL.md`](JOURNAL.md) for the full chronological engineering journal across all five phases (October–November 2026), including physics design choices, coordinator feedback, and validation metrics.
+See [`JOURNAL.md`](JOURNAL.md) for the full chronological engineering journal across all seven phases (October–December 2026), including physics design choices, coordinator feedback, Streamlit web app evolution, and validation metrics.
 
 ## References
 

@@ -103,7 +103,12 @@ A chronological engineering log documenting the iterative design, physics modeli
 
 **Implemented:**
 - **Dual mode (`app.py`):** Top switcher between **Book Mode (Guided)** (5 interactive chapters with progress bar and *Previous / Next* navigation) and **Lab Mode (Free)** (minimalist sidebar with 2 collapsed expanders, 3 KPIs, 3D viewer, and segmented on-demand panels defaulting to *Clean View*).
-- **Session configuration history (`app.py`, `muontoy/ui_plots.py`):** Automatically records each run, renders a comparison table via `build_history_row()`, supports one-click **Restore configuration**, and allows marking any run as **⭐ Reference** to display live `Δ` deltas on the KPIs.
+- **Session configuration history (`app.py`, `muontoy/ui_plots.py`):** Automatically records each run, renders a comparison table via `build_history_row()`, supports one-click **Restore configuration**, and allows marking any run as **Reference** to display live `Δ` deltas on the KPIs.
 - **Multi-track 3D viewer & event filtering (`muontoy/ui_plots.py`):** Added `make_multi_track_3d_figure()`, `_clip_ray_segment()`, `summarize_activated_scintillators()`, `filter_events_by_category()`, and `event_category_counts()` with exact counts per category and click/hover inspection highlighting every activated scintillator.
 - **ML determinism & volcanic preset energies (`muontoy/ml.py`, `muontoy/ui_plots.py`):** Seeded PyTorch weight initialization deterministically (`seed=42`) and raised volcanic preset spectra (`150–6,000 GeV` for `cotopaxi_tilt`, `1–15 TeV` for `cotopaxi_base`) so transmitted muons reach the detector instead of being 100% absorbed.
 - **Verification:** Expanded `tests/test_ui_plots.py` to cover volcanic transmission, category filters, scintillator deduplication, multi-track 3D `customdata`, session history rows, and ML determinism (`52 passed`). Verified Lab Mode, History panel, and all 5 Book Mode chapters via Streamlit `AppTest` with 0 exceptions and 0 errors.
+
+### UX & Visualization Polish (`2026-12-29`)
+- **Volcanic Planner layout overhaul:** Reorganized input controls into two wide 3-column rows and moved the four analytical plots into dedicated full-width sub-tabs (`st.tabs`), preventing chart/text crowding.
+- **Plotly margin & legend fixes (`muontoy/ui_plots.py`):** Placed horizontal legends below the X-axis, enabled `automargin=True` on dual Y-axes, increased plot height/margins (`height=430`), and repositioned ToF/histogram annotations (`Media` / `Mediana` and `Corte Δt = 0 ns`) to eliminate overlaps.
+- **Emoji removal & documentation sync:** Removed all emojis across source code, tests, UI, and documentation (`README.md`, `JOURNAL.md`, `docs/BITACORA_ES.md`, `docs/DEPLOY_WINDOWS_ES.md`).
