@@ -3,7 +3,7 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-44%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-48%20passed-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
 ---
@@ -36,6 +36,17 @@ Building a physical muon telescope requires committing to scintillator bar geome
 python -m pip install -r requirements.txt
 python -m pytest -q
 ```
+
+### Interactive Web App (Streamlit + Plotly)
+
+An interactive 5-tab web application (`app.py`) lets users configure scenarios, rotate the 3D telescope, inspect individual events, run analytical volcano planning (opacity, ToF separation, exposure time, gravimetry), execute design sweeps, compare saved runs, and browse the glossary and verified bibliography.
+
+```bash
+# Direct launch
+python -m streamlit run app.py
+```
+
+On Windows, double-click **`instalar_windows.bat`** (first-time setup into `.venv`) and then **`iniciar_app.bat`** to open `http://localhost:8501`. See [`docs/DEPLOY_WINDOWS_ES.md`](docs/DEPLOY_WINDOWS_ES.md) for local-network sharing and Streamlit Community Cloud deployment.
 
 ### Ubuntu (20.04 / 22.04 / 24.04 LTS)
 
@@ -89,7 +100,7 @@ python scripts/analyze_run.py --dir results/default
 
 ```bash
 python -m pytest -q
-# 44 passed
+# 48 passed
 ```
 
 The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, and end-to-end smoke runs.
@@ -100,11 +111,15 @@ The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landa
 
 ```text
 toymc-muon/
+├── .streamlit/config.toml          # Streamlit theme & server defaults
 ├── configs/                        # YAML presets (default, beam, tiles)
-├── docs/                           # PDF manuals & original Spanish project logs
+├── docs/                           # PDF manuals, bibliography & Spanish logs
+│   ├── BIBLIOGRAFIA_ES.md          # Verified bibliography (34 references)
 │   ├── BITACORA_ES.md
+│   ├── DEPLOY_WINDOWS_ES.md        # Windows double-click & cloud deploy guide
 │   ├── PRESENTACION_ES.md
 │   ├── INSTRUCCIONES_UBUNTU_ES.md
+│   ├── referencias.bib             # BibTeX catalog (LaTeX / Zotero)
 │   ├── Propuesta_Tecnica_Muografia_Volcan.pdf
 │   ├── Informe_Ejecutivo_Muografia_Lab.pdf
 │   ├── Guia_Completa_Fisica_Muografia.pdf
@@ -126,10 +141,14 @@ toymc-muon/
 │   ├── source.py                   # Cosmic & beam muon generators
 │   ├── tracking.py                 # 3D least-squares track reconstruction
 │   ├── trigger.py                  # Coincidence logic & accidental rate
+│   ├── ui_plots.py                 # Presets, helpers & Plotly figures
 │   └── volcano.py                  # Quasi-horizontal muography & ToF mode
 ├── scripts/                        # Helper CLI & PDF report generators
-├── tests/                          # 44 automated pytest unit/physics tests
+├── tests/                          # 48 automated pytest unit/physics/UI tests
+├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
+├── iniciar_app.bat                 # Windows one-click app launcher
+├── instalar_windows.bat            # Windows venv installer
 ├── run_demo.sh                     # Guided end-to-end demo script (Ubuntu)
 ├── setup_ubuntu.sh                 # Automated Ubuntu venv setup script
 ├── requirements.txt
@@ -145,10 +164,12 @@ See [`JOURNAL.md`](JOURNAL.md) for the full chronological engineering journal ac
 
 ## References
 
+A full verified catalog of **34 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
+
 - onsemi (SensL), *C-Series Silicon Photomultipliers (`MICROC-SERIES-D.PDF`)* — `MicroFC-60035-SMT-TA` parameters.
-- Galgóczi, G., Albrecht, G., Hamar, G., & Varga, D. (2024). *Background suppression for volcano muography with machine learning*. Machine Learning: Science and Technology (IOP Publishing).
-- Chambers, J. M., Mallows, C. L., & Stuck, B. W. (1976). *A method for simulating stable random variables*. JASA.
-- Particle Data Group (PDG), *Passage of Particles Through Matter*.
+- Galgóczi, G., Albrecht, G., Hamar, G., & Varga, D. (2024). *Background suppression for volcano muography with machine learning*. Machine Learning: Science and Technology, 5(3), 035032. DOI: [10.1088/2632-2153/ad64a7](https://doi.org/10.1088/2632-2153/ad64a7).
+- Chambers, J. M., Mallows, C. L., & Stuck, B. W. (1976). *A method for simulating stable random variables*. JASA, 71(354), 340–344.
+- Navas, S. et al. (Particle Data Group) (2024). *Review of Particle Physics*. Phys. Rev. D, 110(3), 030001.
 
 ## License
 

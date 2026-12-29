@@ -1,0 +1,375 @@
+% Bibliografía verificada del proyecto toymc_muon
+% Actualizado: 2026-12-28
+% Total de entradas: 34
+
+% ============================================================
+% 1. Flujo de muones cósmicos y física de partículas
+% ============================================================
+
+@article{navas2024pdg,
+  author  = {Navas, S. and others},
+  collaboration = {Particle Data Group},
+  title   = {Review of Particle Physics},
+  journal = {Physical Review D},
+  year    = {2024},
+  volume  = {110},
+  number  = {3},
+  pages   = {030001},
+  doi     = {10.1103/PhysRevD.110.030001},
+  note    = {Capítulos Cosmic Rays y Passage of Particles Through Matter}
+}
+
+@book{gaisser2016,
+  author    = {Gaisser, Thomas K. and Engel, Ralph and Resconi, Elisa},
+  title     = {Cosmic Rays and Particle Physics},
+  edition   = {2},
+  publisher = {Cambridge University Press},
+  year      = {2016},
+  isbn      = {978-0-521-01646-9},
+  doi       = {10.1017/CBO9781139192194}
+}
+
+% ============================================================
+% 2. Pérdida de energía, Landau, opacidad en roca y MCS
+% ============================================================
+
+@article{landau1944,
+  author  = {Landau, L.},
+  title   = {On the energy loss of fast particles by ionization},
+  journal = {Journal of Physics (USSR)},
+  year    = {1944},
+  volume  = {8},
+  pages   = {201--205}
+}
+
+@article{chambers1976,
+  author  = {Chambers, John M. and Mallows, Colin L. and Stuck, Bart W.},
+  title   = {A Method for Simulating Stable Random Variables},
+  journal = {Journal of the American Statistical Association},
+  year    = {1976},
+  volume  = {71},
+  number  = {354},
+  pages   = {340--344},
+  doi     = {10.1080/01621459.1976.10480344}
+}
+
+@article{kolbig1984,
+  author  = {K{\"o}lbig, K. S. and Schorr, B.},
+  title   = {A program package for the Landau distribution},
+  journal = {Computer Physics Communications},
+  year    = {1984},
+  volume  = {31},
+  number  = {1},
+  pages   = {97--111},
+  doi     = {10.1016/0010-4655(84)90085-7},
+  note    = {Erratum: Comput. Phys. Commun. 178 (2008), doi:10.1016/j.cpc.2008.03.002}
+}
+
+@article{groom2001,
+  author  = {Groom, Donald E. and Mokhov, Nikolai V. and Striganov, Sergei I.},
+  title   = {Muon Stopping Power and Range Tables: 10 MeV--100 TeV},
+  journal = {Atomic Data and Nuclear Data Tables},
+  year    = {2001},
+  volume  = {78},
+  number  = {2},
+  pages   = {183--356},
+  doi     = {10.1006/adnd.2001.0861}
+}
+
+@article{highland1975,
+  author  = {Highland, V. L.},
+  title   = {Some practical remarks on multiple scattering},
+  journal = {Nuclear Instruments and Methods},
+  year    = {1975},
+  volume  = {129},
+  number  = {2},
+  pages   = {497--499},
+  doi     = {10.1016/0029-554X(75)90743-0},
+  note    = {Erratum: Nucl. Instrum. Methods 161, 171 (1979)}
+}
+
+@article{lynch1991,
+  author  = {Lynch, Gerald R. and Dahl, Orin I.},
+  title   = {Approximations to multiple Coulomb scattering},
+  journal = {Nuclear Instruments and Methods in Physics Research Section B},
+  year    = {1991},
+  volume  = {58},
+  number  = {1},
+  pages   = {6--10},
+  doi     = {10.1016/0168-583X(91)95671-Y}
+}
+
+% ============================================================
+% 3. Centelladores plásticos y detección de radiación
+% ============================================================
+
+@manual{eljen_ej200,
+  author       = {{Eljen Technology}},
+  title        = {General Purpose Plastic Scintillator: EJ-200, EJ-204, EJ-208, EJ-212 -- Technical Data Sheet},
+  organization = {Eljen Technology},
+  url          = {https://eljentechnology.com/products/plastic-scintillators/ej-200-ej-204-ej-208-ej-212}
+}
+
+@manual{luxium_bc408,
+  author       = {{Luxium Solutions}},
+  title        = {BC-400, BC-404, BC-408, BC-412, BC-416 Premium Plastic Scintillators -- Data Sheet},
+  organization = {Luxium Solutions (formerly Saint-Gobain Crystals)}
+}
+
+@book{knoll2010,
+  author    = {Knoll, Glenn F.},
+  title     = {Radiation Detection and Measurement},
+  edition   = {4},
+  publisher = {John Wiley \& Sons},
+  year      = {2010},
+  isbn      = {978-0-470-13148-0}
+}
+
+% ============================================================
+% 4. Fotomultiplicadores de silicio (SiPM) y ruido estocástico
+% ============================================================
+
+@manual{onsemi_microc,
+  author       = {{onsemi}},
+  title        = {Silicon Photomultipliers (SiPM), Low-Noise, Blue-Sensitive -- C-Series Sensors (MicroFC-60035-SMT-TA), Datasheet MICROC-SERIES/D},
+  organization = {onsemi (formerly SensL)},
+  url          = {https://www.onsemi.com/pub/Collateral/MICROC-SERIES-D.PDF}
+}
+
+@manual{onsemi_and9770,
+  author       = {{onsemi}},
+  title        = {Introduction to the Silicon Photomultiplier (SiPM), Application Note AND9770/D},
+  organization = {onsemi (formerly SensL)},
+  url          = {https://www.onsemi.com/pub/Collateral/AND9770-D.PDF}
+}
+
+@misc{proserpio_simsipm,
+  author       = {Proserpio, Edoardo and Santoro, Romualdo},
+  title        = {SimSiPM: A fast, dependency-free C++ library (with Python bindings) to simulate Silicon Photomultipliers},
+  howpublished = {GitHub repository / PyPI package},
+  url          = {https://github.com/EdoPro98/SimSiPM},
+  note         = {University of Insubria, Como, Italy. PyPI: https://pypi.org/project/SiPM/}
+}
+
+@article{vinogradov2012,
+  author  = {Vinogradov, S.},
+  title   = {Analytical models of probability distribution and excess noise factor of Solid State Photomultiplier signals with crosstalk},
+  journal = {Nuclear Instruments and Methods in Physics Research Section A},
+  year    = {2012},
+  volume  = {695},
+  pages   = {247--251},
+  doi     = {10.1016/j.nima.2011.11.086},
+  note    = {arXiv:1109.2014}
+}
+
+% ============================================================
+% 5. Muografía volcánica, supresión de fondo y Machine Learning
+% ============================================================
+
+@article{bonechi2020,
+  author  = {Bonechi, Lorenzo and D'Alessandro, Raffaello and Giammanco, Andrea},
+  title   = {Atmospheric muons as an imaging tool},
+  journal = {Reviews in Physics},
+  year    = {2020},
+  volume  = {5},
+  pages   = {100038},
+  doi     = {10.1016/j.revip.2020.100038}
+}
+
+@article{tanaka2023primer,
+  author  = {Tanaka, Hiroyuki K. M. and others},
+  title   = {Muography},
+  journal = {Nature Reviews Methods Primers},
+  year    = {2023},
+  volume  = {3},
+  pages   = {88},
+  doi     = {10.1038/s43586-023-00270-7}
+}
+
+@article{tanaka2014,
+  author  = {Tanaka, Hiroyuki K. M. and Kusagaya, T. and Shinohara, H.},
+  title   = {Radiographic visualization of magma dynamics in an erupting volcano},
+  journal = {Nature Communications},
+  year    = {2014},
+  volume  = {5},
+  pages   = {3381},
+  doi     = {10.1038/ncomms4381}
+}
+
+@article{tanaka2009,
+  author  = {Tanaka, Hiroyuki K. M. and Uchida, T. and Tanaka, M. and Shinohara, H. and Taira, H.},
+  title   = {Cosmic-ray muon imaging of magma in a conduit: Degassing process of Satsuma-Iwojima Volcano, Japan},
+  journal = {Geophysical Research Letters},
+  year    = {2009},
+  volume  = {36},
+  number  = {1},
+  pages   = {L01304},
+  doi     = {10.1029/2008GL036451}
+}
+
+@article{lesparre2010,
+  author  = {Lesparre, N. and Gibert, D. and Marteau, J. and D{\'e}clais, Y. and Carbone, D. and Galichet, E.},
+  title   = {Geophysical muon imaging: feasibility and limits},
+  journal = {Geophysical Journal International},
+  year    = {2010},
+  volume  = {183},
+  number  = {3},
+  pages   = {1348--1361},
+  doi     = {10.1111/j.1365-246X.2010.04790.x}
+}
+
+@article{marteau2012,
+  author  = {Marteau, Jacques and Gibert, Dominique and Lesparre, Nolwenn and Nicollin, Florence and Noli, Pasquale and Giacoppo, Francesca},
+  title   = {Muons tomography applied to geosciences and volcanology},
+  journal = {Nuclear Instruments and Methods in Physics Research Section A},
+  year    = {2012},
+  volume  = {695},
+  pages   = {23--28},
+  doi     = {10.1016/j.nima.2011.11.061}
+}
+
+@article{jourde2013,
+  author  = {Jourde, Kevin and Gibert, Dominique and Marteau, Jacques and de Bremond d'Ars, Jean and Gardien, Serge and Girerd, Claude and Ianigro, Jean-Christophe and Carbone, Daniele},
+  title   = {Experimental detection of upward going cosmic particles and consequences for correction of density radiography of volcanoes},
+  journal = {Geophysical Research Letters},
+  year    = {2013},
+  volume  = {40},
+  number  = {24},
+  pages   = {6334--6339},
+  doi     = {10.1002/2013GL058357}
+}
+
+@article{nishiyama2014noise,
+  author  = {Nishiyama, R. and Miyamoto, S. and Naganawa, N.},
+  title   = {Experimental study of source of background noise in muon radiography using emulsion film detectors},
+  journal = {Geoscientific Instrumentation, Methods and Data Systems},
+  year    = {2014},
+  volume  = {3},
+  pages   = {29--39},
+  doi     = {10.5194/gi-3-29-2014}
+}
+
+@article{derrico2022muraves,
+  author        = {D'Errico, M. and others},
+  collaboration = {MURAVES Collaboration},
+  title         = {The MURAVES Experiment: A Study of the Vesuvius Great Cone with Muon Radiography},
+  journal       = {Journal of Advanced Instrumentation in Science},
+  year          = {2022},
+  volume        = {2022},
+  pages         = {273},
+  doi           = {10.31526/JAIS.2022.273},
+  note          = {Ver también JINST 15, C03014 (doi:10.1088/1748-0221/15/03/C03014)}
+}
+
+@article{galgoczi2024mlst,
+  author  = {Galg{\'o}czi, G{\'a}bor and Albrecht, G{\'a}bor and Hamar, Gerg{\H{o}} and Varga, Dezs{\H{o}}},
+  title   = {Background suppression for volcano muography with machine learning},
+  journal = {Machine Learning: Science and Technology},
+  year    = {2024},
+  volume  = {5},
+  number  = {3},
+  pages   = {035032},
+  doi     = {10.1088/2632-2153/ad64a7}
+}
+
+@article{galgoczi2024jais,
+  author  = {Galg{\'o}czi, G{\'a}bor and Albrecht, G{\'a}bor and Hamar, Gerg{\H{o}} and Varga, Dezs{\H{o}}},
+  title   = {Background suppression for volcano muography with machine learning},
+  journal = {Journal of Advanced Instrumentation in Science},
+  year    = {2024},
+  volume  = {2024},
+  pages   = {495},
+  doi     = {10.31526/JAIS.2024.495},
+  note    = {Conference proceeding version}
+}
+
+% ============================================================
+% 6. Acoplamiento gravimétrico e inversión conjunta
+% ============================================================
+
+@article{nishiyama2014joint,
+  author  = {Nishiyama, Ryuichi and Tanaka, Hiroyuki Y. and Okubo, Shuhei and Oshima, Hiromitsu and Tanaka, Hiroyuki K. M. and Maekawa, Tsuyoshi},
+  title   = {Integrated processing of muon radiography and gravity anomaly data toward the realization of high-resolution 3-D density structural analysis of volcanoes: Case study of Showa-Shinzan lava dome, Usu, Japan},
+  journal = {Journal of Geophysical Research: Solid Earth},
+  year    = {2014},
+  volume  = {119},
+  number  = {1},
+  pages   = {699--710},
+  doi     = {10.1002/2013JB010234}
+}
+
+@book{blakely1995,
+  author    = {Blakely, Richard J.},
+  title     = {Potential Theory in Gravity and Magnetic Applications},
+  publisher = {Cambridge University Press},
+  year      = {1995},
+  isbn      = {978-0-521-57547-8},
+  doi       = {10.1017/CBO9780511549816}
+}
+
+% ============================================================
+% 7. Radioactividad natural y contexto volcánico andino
+% ============================================================
+
+@techreport{iaea2003,
+  author      = {{International Atomic Energy Agency}},
+  title       = {Guidelines for Radioelement Mapping Using Gamma Ray Spectrometry Data},
+  institution = {International Atomic Energy Agency},
+  year        = {2003},
+  number      = {IAEA-TECDOC-1363},
+  address     = {Vienna}
+}
+
+@article{hall2008cotopaxi,
+  author  = {Hall, Minard L. and Mothes, Patricia A.},
+  title   = {The rhyolitic--andesitic eruptive history of Cotopaxi volcano, Ecuador},
+  journal = {Bulletin of Volcanology},
+  year    = {2008},
+  volume  = {70},
+  number  = {6},
+  pages   = {675--702},
+  doi     = {10.1007/s00445-007-0161-2}
+}
+
+@article{hall2017antisana,
+  author  = {Hall, Minard L. and Mothes, Patricia A. and Samaniego, Pablo and Militzer, Andreas and Beate, Bernardo and Ram{\'o}n, Patricio and Robin, Claude},
+  title   = {Antisana volcano: A representative andesitic volcano of the eastern cordillera of Ecuador: Petrography, chemistry, tephra and glacial stratigraphy},
+  journal = {Journal of South American Earth Sciences},
+  year    = {2017},
+  volume  = {73},
+  pages   = {50--64},
+  doi     = {10.1016/j.jsames.2016.11.005}
+}
+
+@article{bourdon2002antisana,
+  author  = {Bourdon, E. and Eissen, J.-P. and Monzier, M. and Robin, C. and Martin, H. and Cotten, J. and Hall, M. L.},
+  title   = {Adakite-like Lavas from Antisana Volcano (Ecuador): Evidence for Slab Melt Metasomatism Beneath the Andean Northern Volcanic Zone},
+  journal = {Journal of Petrology},
+  year    = {2002},
+  volume  = {43},
+  number  = {2},
+  pages   = {199--217},
+  doi     = {10.1093/petrology/43.2.199}
+}
+
+@article{vesgaramirez2020,
+  author  = {Vesga-Ram{\'i}rez, A. and Sierra-Porta, D. and Pe{\~n}a-Rodr{\'i}guez, J. and Sanabria-G{\'o}mez, J. D. and Valencia-Otero, M. and Sarmiento-Cano, C. and Su{\'a}rez-Dur{\'a}n, M. and Asorey, H. and N{\'u}{\~n}ez, L. A.},
+  title   = {Muon Tomography sites for Colombian volcanoes},
+  journal = {Annals of Geophysics},
+  year    = {2020},
+  volume  = {63},
+  number  = {6},
+  pages   = {VO661},
+  doi     = {10.4401/ag-8353}
+}
+
+@article{penarodriguez2022,
+  author  = {Pe{\~n}a-Rodr{\'i}guez, J. and Vesga-Ram{\'i}rez, A. and Asorey, H. and N{\'u}{\~n}ez, L. A. and others},
+  title   = {Muography in Colombia: simulation framework, instrumentation and data analysis},
+  journal = {Journal of Advanced Instrumentation in Science},
+  year    = {2022},
+  volume  = {2022},
+  pages   = {271},
+  doi     = {10.31526/JAIS.2022.271},
+  note    = {arXiv:2201.11160}
+}

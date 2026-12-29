@@ -81,3 +81,16 @@ A chronological engineering log documenting the iterative design, physics modeli
 ## Publication & Documentation Polish (`2026-12-26`)
 
 - Reorganized deliverables under `docs/`, removed stray archives and local temporary files, added MIT `LICENSE`, expanded `.gitignore` and `requirements.txt` (including `torch` and `reportlab`), sanitized local paths, and authored English `README.md` and `JOURNAL.md`.
+
+---
+
+## Phase 6 — Verified Bibliography & Interactive Streamlit Web App v1 (`2026-12-28`)
+
+**Goal:** Consolidate all scientific/technical references and build an accessible interactive web interface (`Streamlit + Plotly`) with one-click Windows deployment.
+
+**Implemented:**
+- **Verified bibliography (`docs/BIBLIOGRAFIA_ES.md`, `docs/referencias.bib`):** Compiled 34 traceable references mapped to every simulation module, correcting two prior link mistakes (`Galgóczi et al. 2024` DOI → `10.1088/2632-2153/ad64a7`, and replacing an unrelated PMC ID with `Tanaka et al. 2014` `10.1038/ncomms4381` / `2023` `10.1038/s43586-023-00270-7`).
+- **Visualization layer (`muontoy/ui_plots.py`):** 5 ready-to-run presets (`laboratorio`, `cotopaxi_tilt`, `cotopaxi_base`, `haz_calibracion`, `tiles`), 3D Plotly detector/track viewer, 6 interactive diagnostic charts, 4 real-time volcanic planner figures, dual-axis geometry scan chart, plain-language summary interpreter, and saved-run loader.
+- **Interactive web app v1 (`app.py`, `.streamlit/config.toml`):** 5 tabs (Simulator & 3D Viewer, Volcanic Planner, Design Scans, Saved Runs Comparator, Glossary & Bibliography) migrated cleanly to `width="stretch"` for Streamlit 1.50+.
+- **Windows deployment:** Added `instalar_windows.bat`, `iniciar_app.bat`, and `docs/DEPLOY_WINDOWS_ES.md` (double-click setup/launch, LAN sharing, and Streamlit Community Cloud). Updated `requirements.txt`.
+- **Verification:** Added `tests/test_ui_plots.py` (`48 passed` total) and validated `app.py` end-to-end with Streamlit `AppTest` (0 exceptions, 0 errors).
