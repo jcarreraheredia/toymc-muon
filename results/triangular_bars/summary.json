@@ -1,0 +1,89 @@
+{
+  "version": "0.1.0",
+  "geometry_kind": "triangular_bars",
+  "n_events": 500,
+  "n_boxes": 44,
+  "n_sipm": 88,
+  "scintillator_volume_cm3": 4224.0,
+  "n_hits": 139,
+  "n_channel_hits": 971,
+  "n_cross_all_layers": 11,
+  "n_triggered": 17,
+  "n_trigger_cross_all": 11,
+  "n_tracks_reconstructed": 15,
+  "n_stopped_in_lead": 0,
+  "n_rejected_by_ml": 0,
+  "n_absorbed_in_volcano": 0,
+  "n_rejected_by_tof": 0,
+  "volcano_mode_enabled": false,
+  "volcano_model_type": "none",
+  "volcano_rock_path_m": 0.0,
+  "volcano_e_min_gev": 0.0,
+  "tof_filter_enabled": false,
+  "tof_fast_output_ps": 300.0,
+  "tof_rejection_factor": 0.0,
+  "lead_shield_enabled": false,
+  "lead_thickness_cm": 0.0,
+  "lead_n_plates": 0,
+  "ml_filter_enabled": false,
+  "ml_model_loaded": "residual_dnn",
+  "environmental_background_enabled": false,
+  "volcanic_environment": "cotopaxi",
+  "tracking_efficiency": 0.8823529411764706,
+  "mean_angular_resolution_deg": 10.793582837369017,
+  "trigger_efficiency": 1.0,
+  "trigger_efficiency_uncertainty": 0.0,
+  "overall_efficiency": 0.034,
+  "overall_efficiency_uncertainty": 0.008104813384649889,
+  "weighted_rate_hz": 0.7975456549913287,
+  "rate_uncertainty_hz": 0.19011643233656128,
+  "source_rate_hz": 23.457225146803786,
+  "mean_edep_mev_per_box_hit": 2.2606748208550744,
+  "mean_n_pe_per_channel": 212.88465499485068,
+  "mean_n_fired_per_channel": 235.06076210092687,
+  "mean_total_edep_mev": 11.222635717816262,
+  "seed": 12345,
+  "source_kind": "cosmic",
+  "flux_model": "cos_power",
+  "material": "EJ200",
+  "layers": [
+    {
+      "name": "X1",
+      "kind": "triangular_bars",
+      "z_cm": 0.0
+    },
+    {
+      "name": "Y1",
+      "kind": "triangular_bars",
+      "z_cm": 10.0
+    },
+    {
+      "name": "X2",
+      "kind": "triangular_bars",
+      "z_cm": 20.0
+    },
+    {
+      "name": "Y2",
+      "kind": "triangular_bars",
+      "z_cm": 30.0
+    }
+  ],
+  "trigger": {
+    "min_layers": 3,
+    "threshold_pe": 10.0,
+    "window_ns": 20.0
+  },
+  "sipm": {
+    "pde": 0.35,
+    "microcells": 18980,
+    "crosstalk": 0.12,
+    "dcr_hz": 1200000.0
+  },
+  "light": {
+    "coupling_efficiency": 0.1
+  },
+  "energy_loss": {
+    "model": "landau",
+    "straggling_fraction": 0.1
+  }
+}

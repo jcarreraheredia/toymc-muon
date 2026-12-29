@@ -149,3 +149,13 @@ A chronological engineering log documenting the iterative design, physics modeli
   - **LOGO unseen-shape AUC:** `tiles = 0.9503`, `hexagons = 0.9466`, `bars = 0.9373`, `tubes = 0.9172`, `pyramids = 0.8867`, `triangular_bars = 0.8313`.
 - **Animated ML visualizer & HD diagram:** Added 6-step animated forward-pass visualizer (`make_ml_architecture_animation_figure`) and per-geometry chart (`make_ml_per_geometry_figure`) inside `Evaluación ML (PyTorch)`, plus 300 DPI static diagram `docs/arquitectura_ml_muontoy.png` (`scripts/generate_ml_diagram.py`).
 - **GitHub reproducibility & CI:** Added `scripts/reproduce_all.py` and `.github/workflows/ci.yml` (`pytest`, `cos_power: 10.0` invariant, zero-emoji check). Verified: **`77 passed`**.
+
+---
+
+## Phase 11 — Security Hardening, Curated v2.0 Results, Updated Docs, and `main` Promotion (2026-12-29)
+
+- **Deserialization hardening:** Migrated `models/muon_dnn_volcano.pt` in-place to plain Python lists for `scaler_mean`/`scaler_std` (verified exact `0.00e+00` numerical diff), switched `torch.load` to `weights_only=True`, converted dataset string arrays from `dtype=object` to `dtype=str`, and enforced `allow_pickle=False` across all `np.load` calls (`muontoy/ml.py`, `muontoy/volcano_model.py`, `scripts/analyze_run.py`, `app.py`).
+- **3D loader DoS hardening (`muontoy/volcano_model.py`):** Added 15 MB file-size limit, DEM (`4M` cells) and voxel (`16.7M` cells) caps, `50,000` triangle caps for `.obj`/`.stl`, OBJ vertex-index bounds checks, Pillow `MAX_IMAGE_PIXELS` guard, and `cKDTree` scattered CSV/XYZ interpolation.
+- **Web app, config & CI hardening:** Guaranteed temp-file cleanup on uploads, HTML escaping in dynamic badges/captions, scan parsing validation and 15-point cap, bounded session history (`10` runs), `MUONTOY_PUBLIC_MODE=1` disk-write guard, `maxUploadSize = 15` in `.streamlit/config.toml`, `127.0.0.1` bind in `iniciar_app.bat`, upper-bounded `requirements.txt`, and `permissions: contents: read` in `.github/workflows/ci.yml`.
+- **Tests:** Added `tests/test_security.py` covering checkpoint safety, non-pickle datasets, loader limits, `cKDTree` CSV loading, and scan input validation (**`82 passed`**).
+- **Curated v2.0 `results/` & docs:** Replaced stale Oct–Nov 2026 outputs with 7 fresh reproducible runs (`500` events, `seed=12345`: `volcano_cotopaxi_ml` + all 6 shapes) indexed in `results/README.md`, updated `docs/DEPLOY_WINDOWS_ES.md`, `docs/PRESENTACION_ES.md`, `docs/INSTRUCCIONES_UBUNTU_ES.md`, and `docs/BIBLIOGRAFIA_ES.md` (`/blob/main/` links), and promoted `volcano-ml` to `main` via fast-forward merge.

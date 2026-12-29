@@ -696,7 +696,7 @@ def generate_ml_dataset(
             X_test=X_test,
             y_test=y_test,
             subtype_test=sub_test,
-            feature_names=np.array(FEATURE_NAMES, dtype=object),
+            feature_names=np.asarray(FEATURE_NAMES, dtype=str),
         )
         (out_path / "metadata.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -907,8 +907,8 @@ def generate_multigeometry_dataset(
         np.savez_compressed(
             out_path / "dataset.npz",
             **out_arrays,
-            feature_names=np.array(FEATURE_NAMES, dtype=object),
-            geometry_names=np.array(geom_list, dtype=object),
+            feature_names=np.asarray(FEATURE_NAMES, dtype=str),
+            geometry_names=np.asarray(geom_list, dtype=str),
         )
         (out_path / "metadata.json").write_text(
             json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8"

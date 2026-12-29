@@ -91,7 +91,7 @@ def test_multigeometry_metrics_cv_and_layer_activations(tmp_path: Path) -> None:
     assert 0.0 <= sig["prob"] <= 1.0
 
     # Verificar extract_layer_activations directamente
-    ckpt = torch.load(res["checkpoint_path"], map_location="cpu", weights_only=False)
+    ckpt = torch.load(res["checkpoint_path"], map_location="cpu", weights_only=True)
     net = MuonResidualDNN(input_dim=ckpt["input_dim"], hidden_dim=ckpt["hidden_dim"], n_blocks=ckpt["n_blocks"])
     net.load_state_dict(ckpt["state_dict"])
     act = extract_layer_activations(net, bundle["X_test"][0], ckpt["scaler_mean"], ckpt["scaler_std"], ckpt["temperature"], torch.device("cpu"))

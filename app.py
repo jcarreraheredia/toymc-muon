@@ -10,12 +10,22 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import html
 import json
+import os
 import random
 import re
 import tempfile
 from pathlib import Path
 from typing import Any
+
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_SCAN_POINTS = 15
+MAX_RUN_HISTORY = 10
+PUBLIC_MODE = (
+    os.environ.get("MUONTOY_PUBLIC_MODE", "").strip().lower() in {"1", "true", "yes"}
+    or Path("/mount/src").exists()
+)
 
 import numpy as np
 import pandas as pd
@@ -380,6 +390,10 @@ def _record_run(result: dict[str, Any], preset_key: str, label: str, set_as_ref_
         entry["is_reference"] = True
         st.session_state["reference_run_id"] = next_id
     history.append(entry)
+    ref_id = st.session_state.get("reference_run_id")
+    while len(history) > MAX_RUN_HISTORY:
+        evict_idx = next((i for i, h in enumerate(history[:-1]) if h["run_id"] != ref_id), 0)
+        history.pop(evict_idx)
     st.session_state["last_result"] = result
     st.session_state["active_run_id"] = next_id
     st.session_state["highlighted_event_id"] = None
@@ -432,7 +446,7 @@ def _render_scintillator_chips(event_hits: list[Any]) -> None:
         st.caption("Ningún centellador activado en este evento.")
         return
     chips_html = "".join(
-        f"<span class='scint-chip'>{s['layer']} #{s['bar_index']} · {s['edep_mev']:.2f} MeV · {s['total_n_fired']} p.e.</span>"
+        f"<span class='scint-chip'>{html.escape(str(s['layer']))} #{s['bar_index']} · {s['edep_mev']:.2f} MeV · {s['total_n_fired']} p.e.</span>"
         for s in scints
     )
     st.markdown(f"**Centelladores activados ({len(scints)}):**<br>{chips_html}", unsafe_allow_html=True)
@@ -977,7 +991,8 @@ def _render_3d_section(result: dict[str, Any]) -> None:
 def _render_explain_panel(result: dict[str, Any]) -> None:
     lines_html = []
     for line in explain_summary_plain_language(result["summary"], result["config"]):
-        formatted = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", line)
+        safe_line = html.escape(line)
+        formatted = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe_line)
         formatted = re.sub(r"`(.+?)`", r"<code>\1</code>", formatted)
         lines_html.append(f"<li>{formatted}</li>")
     st.markdown(
@@ -1156,14 +1171,24 @@ def _render_volcano_planner() -> None:
         active_model = None
         if uploaded is not None:
             suffix = Path(uploaded.name).suffix.lower()
-            try:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                    tmp.write(uploaded.getvalue())
-                    tmp_path = Path(tmp.name)
-                active_model = load_volcano_model(tmp_path)
-                st.success(f"Modelo cargado: **{uploaded.name}** (tipo: `{active_model.model_type}`).")
-            except Exception as exc:
-                st.error(f"No se pudo cargar `{uploaded.name}`: {exc}")
+            raw_bytes = uploaded.getvalue()
+            if len(raw_bytes) > MAX_UPLOAD_BYTES:
+                st.error(
+                    f"El archivo `{uploaded.name}` supera el límite de {MAX_UPLOAD_BYTES // (1024 * 1024)} MB."
+                )
+            else:
+                tmp_path: Path | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                        tmp.write(raw_bytes)
+                        tmp_path = Path(tmp.name)
+                    active_model = load_volcano_model(tmp_path)
+                    st.success(f"Modelo cargado: **{uploaded.name}** (tipo: `{active_model.model_type}`).")
+                except Exception as exc:
+                    st.error(f"No se pudo cargar `{uploaded.name}`: {exc}")
+                finally:
+                    if tmp_path is not None:
+                        tmp_path.unlink(missing_ok=True)
         if active_model is None:
             active_model = ParametricVolcano3D.antisana_3d() if "antisana" in volcano else ParametricVolcano3D.cotopaxi_3d()
         st.plotly_chart(
@@ -1207,11 +1232,21 @@ def _render_scan_panel(active_cfg: dict[str, Any]) -> None:
     s1, s2, s3, s4 = st.columns([2, 2, 1, 1])
     param = s1.selectbox("Parámetro", options=list(param_labels.keys()), format_func=lambda k: param_labels[k])
     raw_values = s2.text_input("Valores", value=defaults[param])
-    scan_events = s3.number_input("Eventos/pt", 100, 5000, 400, 100)
+    scan_events_max = 2000 if PUBLIC_MODE else 5000
+    scan_events = s3.number_input("Eventos/pt", 100, scan_events_max, 400, 100)
     if s4.button("Barrer", type="primary", width="stretch"):
-        values = [float(v.strip()) for v in raw_values.split(",") if v.strip()]
+        try:
+            values = [float(v.strip()) for v in raw_values.split(",") if v.strip()]
+        except ValueError:
+            st.error("Ingresa únicamente números separados por coma (ej. 5, 10, 15).")
+            return
+        if not all(np.isfinite(values)):
+            st.error("Todos los valores del barrido deben ser números finitos.")
+            return
         if len(values) < 2:
             st.warning("Ingresa al menos 2 valores separados por coma.")
+        elif len(values) > MAX_SCAN_POINTS:
+            st.warning(f"Por estabilidad, el máximo permitido es {MAX_SCAN_POINTS} puntos por barrido.")
         else:
             with st.spinner(f"Ejecutando barrido de '{param}'..."):
                 st.session_state["last_scan"] = run_scan(copy.deepcopy(active_cfg), param, values, int(scan_events), int(active_cfg["run"].get("seed", 12345)), output_dir=None)
@@ -1255,7 +1290,7 @@ def _render_saved_runs_panel() -> None:
     with st.expander("Ver summary.json", expanded=False):
         st.json(run["summary"])
     if run["npz_path"]:
-        with np.load(run["npz_path"]) as data:
+        with np.load(run["npz_path"], allow_pickle=False) as data:
             npz_dict = {k: data[k] for k in data.files}
         c1, c2 = st.columns(2)
         c1.plotly_chart(make_edep_figure(npz_dict), width="stretch")
@@ -1266,12 +1301,14 @@ def _render_export_panel(result: dict[str, Any]) -> None:
     summary, cfg = result["summary"], result["config"]
     ex1, ex2, ex3, ex4 = st.columns([2, 1, 1, 1])
     save_name = ex1.text_input("Nombre de carpeta", value="streamlit_run", label_visibility="collapsed")
-    if ex2.button("Guardar en results/", width="stretch"):
+    if ex2.button("Guardar en results/", width="stretch", disabled=PUBLIC_MODE):
         safe = "".join(c for c in save_name if c.isalnum() or c in ("_", "-")) or "streamlit_run"
         out_dir = save_run(result, PROJECT_ROOT / "results" / safe, make_plots=False)
         st.success(f"Guardado en `{out_dir.relative_to(PROJECT_ROOT)}`.")
     ex3.download_button("Descargar summary.json", json.dumps(summary, indent=2, ensure_ascii=False), "summary.json", "application/json", width="stretch")
     ex4.download_button("Descargar config.yaml", yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True), "config.yaml", "application/x-yaml", width="stretch")
+    if PUBLIC_MODE:
+        st.caption("Modo público activo: la escritura en disco del servidor está deshabilitada; usa los botones de descarga directa.")
 
 
 def _resolve_doc_path(primary: str, fallback: str) -> Path | None:

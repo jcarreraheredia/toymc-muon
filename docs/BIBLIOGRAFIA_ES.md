@@ -1,7 +1,7 @@
 # Bibliografía del Proyecto `toymc_muon`
 
 **Última actualización:** 2026-12-29
-**Archivo BibTeX complementario:** [`referencias.bib`](https://github.com/jcarreraheredia/toymc-muon/blob/volcano-ml/docs/referencias.bib) (38 referencias listas para LaTeX / Overleaf / Zotero)
+**Archivo BibTeX complementario:** [`referencias.bib`](https://github.com/jcarreraheredia/toymc-muon/blob/main/docs/referencias.bib) (38 referencias listas para LaTeX / Overleaf / Zotero)
 
 Este documento reúne toda la bibliografía técnica, científica y de instrumentación que respalda los modelos físicos, numéricos y experimentales implementados en `toymc_muon`.
 
@@ -16,15 +16,15 @@ Este documento reúne toda la bibliografía técnica, científica y de instrumen
 
 | Módulo / archivo | Modelo, ecuación o parámetro clave | Citekeys |
 |---|---|---|
-| [`muontoy/source.py`](https://github.com/jcarreraheredia/toymc-muon/blob/volcano-ml/muontoy/source.py) | Flujo vertical `70 m⁻² sr⁻¹ s⁻¹`, ley angular $\cos^n\theta$, espectro $E^{-2.7}$ y flujo continuo acoplado $(E,\theta)$ con curvatura terrestre (Guan 2015) | `navas2024pdg`, `gaisser2016`, `guan2015`, `pagano2021ecomug` |
+| [`muontoy/source.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/source.py) | Flujo vertical `70 m⁻² sr⁻¹ s⁻¹`, ley angular $\cos^n\theta$, espectro $E^{-2.7}$ y flujo continuo acoplado $(E,\theta)$ con curvatura terrestre (Guan 2015) | `navas2024pdg`, `gaisser2016`, `guan2015`, `pagano2021ecomug` |
 | [`muontoy/energy_loss.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/energy_loss.py) | Pérdida de energía MIP, distribución de Landau (`MPV = -0.22278298`), muestreo de Chambers–Mallows–Stuck ($\alpha=1,\beta=1$) | `landau1944`, `chambers1976`, `kolbig1984`, `navas2024pdg` |
 | [`muontoy/materials.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/materials.py), [`muontoy/light.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/light.py) | Centelladores `EJ200` y `BC408` ($10^4\text{ ph/MeV}$, atenuación, $n = 1.58$, $\tau = 2.1\text{ ns}$), producción Poisson y reparto multinomial | `eljen_ej200`, `luxium_bc408`, `knoll2010` |
 | [`muontoy/sipm.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/sipm.py) | onsemi `MicroFC-60035` (`18 980` microceldas, $V_{br} \approx 24.7\text{ V}$, $+21.5\text{ mV/}^\circ\text{C}$, DCR térmico, OCT, AP, saturación) | `onsemi_microc`, `onsemi_and9770`, `proserpio_simsipm`, `vinogradov2012` |
 | [`muontoy/trigger.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/trigger.py) | Coincidencia temporal entre capas y tasa analítica de accidentales $M\,\tau^{M-1}\prod R_i$ | `knoll2010` |
 | [`muontoy/shield.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/shield.py) | Placa de plomo (`X_0 = 0.56 cm`, `dE/dx = 12.7 MeV/cm`), atenuación gamma y dispersión múltiple de Coulomb (Highland) | `highland1975`, `lynch1991`, `navas2024pdg`, `derrico2022muraves` |
 | [`muontoy/background.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/background.py) | Fondo gamma natural ($^{40}\text{K}$, $^{238}\text{U}$, $^{232}\text{Th}$, $^{208}\text{Tl}$ a `2.61 MeV`, $^{222}\text{Rn}$) y rocas de Cotopaxi/Antisana | `iaea2003`, `knoll2010`, `hall2008cotopaxi`, `hall2017antisana`, `bourdon2002antisana`, `nishiyama2014noise` |
-| [`muontoy/ml.py`](https://github.com/jcarreraheredia/toymc-muon/blob/volcano-ml/muontoy/ml.py), [`muontoy/features.py`](https://github.com/jcarreraheredia/toymc-muon/blob/volcano-ml/muontoy/features.py) | Red neuronal residual PyTorch (16 features, CUDA-ready), benchmarks GBDT/cortes clásicos e interpretabilidad (Integrated Gradients / permutación) | `galgoczi2024mlst`, `galgoczi2024jais`, `lundberg2017shap` |
-| [`muontoy/volcano.py`](https://github.com/jcarreraheredia/toymc-muon/blob/volcano-ml/muontoy/volcano.py), [`muontoy/volcano_model.py`](https://github.com/jcarreraheredia/toymc-muon/blob/volcano-ml/muontoy/volcano_model.py) | Opacidad en roca ($-dE/dX = a + bE$), volcán 3D heterogéneo + cargador multi-formato (DEM/voxel/malla), ToF bidireccional, exposición modular y gravimetría conjunta | `groom2001`, `niess2018pumas`, `lesparre2010`, `marteau2012`, `jourde2013`, `tanaka2009`, `tanaka2014`, `tanaka2023primer`, `bonechi2020`, `nishiyama2014joint`, `blakely1995`, `vesgaramirez2020`, `penarodriguez2022` |
+| [`muontoy/ml.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/ml.py), [`muontoy/features.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/features.py) | Red neuronal residual PyTorch (16 features, CUDA-ready), benchmarks GBDT/cortes clásicos e interpretabilidad (Integrated Gradients / permutación) | `galgoczi2024mlst`, `galgoczi2024jais`, `lundberg2017shap` |
+| [`muontoy/volcano.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/volcano.py), [`muontoy/volcano_model.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/volcano_model.py) | Opacidad en roca ($-dE/dX = a + bE$), volcán 3D heterogéneo + cargador multi-formato (DEM/voxel/malla), ToF bidireccional, exposición modular y gravimetría conjunta | `groom2001`, `niess2018pumas`, `lesparre2010`, `marteau2012`, `jourde2013`, `tanaka2009`, `tanaka2014`, `tanaka2023primer`, `bonechi2020`, `nishiyama2014joint`, `blakely1995`, `vesgaramirez2020`, `penarodriguez2022` |
 
 ---
 

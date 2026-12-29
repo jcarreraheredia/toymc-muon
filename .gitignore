@@ -12,4 +12,12 @@ test.html
 # Simulation outputs and heavy ML datasets can be large.
 results/*
 !results/.gitkeep
+!results/README.md
+!results/volcano_cotopaxi_ml/
+!results/default_bars/
+!results/triangular_bars/
+!results/tubes/
+!results/pyramids/
+!results/hexagons/
+!results/tiles/
 datasets/

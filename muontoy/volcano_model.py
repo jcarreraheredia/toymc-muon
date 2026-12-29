@@ -21,6 +21,12 @@ import numpy as np
 
 SUPPORTED_VOLCANO_FORMATS = (".asc", ".csv", ".xyz", ".npz", ".npy", ".tif", ".tiff", ".obj", ".stl")
 
+MAX_VOLCANO_FILE_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_DEM_CELLS = 4_000_000  # p. ej. 2000 x 2000
+MAX_VOXEL_CELLS = 16_777_216  # 256^3
+MAX_MESH_TRIANGLES = 50_000
+MAX_CSV_POINTS = 500_000
+
 A_ION_GEV_CM2_G = 2.1e-3
 B_RAD_CM2_G = 4.0e-6
 
@@ -601,8 +607,14 @@ def _load_esri_asc(path: Path, **kwargs: Any) -> DEMVolcanoModel:
             else:
                 data_lines.append(stripped)
 
+    if "ncols" not in header or "nrows" not in header:
+        raise ValueError("El archivo .asc debe incluir 'ncols' y 'nrows' en el encabezado.")
     ncols = int(header["ncols"])
     nrows = int(header["nrows"])
+    if not (1 <= ncols <= 4000) or not (1 <= nrows <= 4000) or ncols * nrows > MAX_DEM_CELLS:
+        raise ValueError(
+            f"Dimensiones DEM inválidas o excesivas ({nrows} x {ncols}); máximo {MAX_DEM_CELLS:,} celdas."
+        )
     cellsize = float(header["cellsize"])
     nodata = header.get("nodata_value", -9999.0)
     if "xllcenter" in header:
@@ -618,7 +630,9 @@ def _load_esri_asc(path: Path, **kwargs: Any) -> DEMVolcanoModel:
     arr = arr.reshape((nrows, ncols))
     # En Esri ASC la fila 0 es el norte (y más alto)
     arr = arr[::-1, :]
-    arr = np.where(arr == nodata, np.nanmin(np.where(arr == nodata, np.nan, arr)), arr)
+    valid_mask = arr != nodata
+    fill_val = float(np.nanmin(arr[valid_mask])) if np.any(valid_mask) else 0.0
+    arr = np.where(valid_mask, arr, fill_val)
 
     x_m = x0 + np.arange(ncols, dtype=float) * cellsize
     y_m = y0 + np.arange(nrows, dtype=float) * cellsize
@@ -627,6 +641,8 @@ def _load_esri_asc(path: Path, **kwargs: Any) -> DEMVolcanoModel:
 
 def _load_csv_xyz(path: Path, **kwargs: Any) -> DEMVolcanoModel:
     raw = path.read_text(encoding="utf-8").strip().splitlines()
+    if not raw:
+        raise ValueError("El archivo CSV/XYZ está vacío.")
     delim = "," if ("," in raw[0]) else None
     # Detectar si hay encabezado textual
     skip = 0
@@ -637,28 +653,37 @@ def _load_csv_xyz(path: Path, **kwargs: Any) -> DEMVolcanoModel:
 
     data = np.loadtxt(path, delimiter=delim, skiprows=skip, dtype=float)
     if data.ndim == 2 and data.shape[1] == 3:
+        if len(data) > MAX_CSV_POINTS:
+            raise ValueError(f"El CSV/XYZ excede el límite de {MAX_CSV_POINTS:,} puntos.")
         xs = np.unique(data[:, 0])
         ys = np.unique(data[:, 1])
         if len(xs) * len(ys) == len(data):
+            if len(xs) * len(ys) > MAX_DEM_CELLS:
+                raise ValueError(f"La malla DEM excede el límite de {MAX_DEM_CELLS:,} celdas.")
             grid = np.zeros((len(ys), len(xs)), dtype=float)
             x_idx = {float(v): i for i, v in enumerate(xs)}
             y_idx = {float(v): i for i, v in enumerate(ys)}
             for row in data:
                 grid[y_idx[float(row[1])], x_idx[float(row[0])]] = float(row[2])
             return DEMVolcanoModel(xs, ys, grid, name=path.stem, **kwargs)
-        # Fallback: interpolación sencilla al vecino más cercano en malla regular
-        n = max(int(np.sqrt(len(data))), 8)
+        # Fallback: interpolación al vecino más cercano usando cKDTree
+        from scipy.spatial import cKDTree
+
+        n = min(max(int(np.sqrt(len(data))), 8), 256)
         xg = np.linspace(float(data[:, 0].min()), float(data[:, 0].max()), n)
         yg = np.linspace(float(data[:, 1].min()), float(data[:, 1].max()), n)
-        grid = np.zeros((n, n), dtype=float)
-        for iy, yv in enumerate(yg):
-            for ix, xv in enumerate(xg):
-                d2 = (data[:, 0] - xv) ** 2 + (data[:, 1] - yv) ** 2
-                grid[iy, ix] = float(data[int(np.argmin(d2)), 2])
+        xx, yy = np.meshgrid(xg, yg, indexing="xy")
+        tree = cKDTree(data[:, :2])
+        _, idx = tree.query(np.column_stack([xx.ravel(), yy.ravel()]))
+        grid = data[idx, 2].reshape((n, n)).astype(float)
         return DEMVolcanoModel(xg, yg, grid, name=path.stem, **kwargs)
 
     # Formato matriz regular H[ny, nx]
+    if data.ndim != 2:
+        raise ValueError(f"Formato CSV no soportado: se esperaba matriz 2D o 3 columnas, recibí {data.ndim}D.")
     ny, nx = data.shape
+    if ny * nx > MAX_DEM_CELLS:
+        raise ValueError(f"La matriz DEM excede el límite de {MAX_DEM_CELLS:,} celdas.")
     span_x = float(kwargs.pop("extent_x_m", nx * 50.0))
     span_y = float(kwargs.pop("extent_y_m", ny * 50.0))
     xs = np.linspace(-0.5 * span_x, 0.5 * span_x, nx)
@@ -668,14 +693,22 @@ def _load_csv_xyz(path: Path, **kwargs: Any) -> DEMVolcanoModel:
 
 def _load_numpy(path: Path, **kwargs: Any) -> VolcanoModel:
     if path.suffix.lower() == ".npy":
-        arr = np.load(path)
+        arr = np.load(path, allow_pickle=False)
         if arr.ndim == 2:
+            if arr.size > MAX_DEM_CELLS:
+                raise ValueError(f"El arreglo DEM .npy excede {MAX_DEM_CELLS:,} celdas.")
+            if not np.all(np.isfinite(arr)):
+                raise ValueError("El arreglo DEM .npy contiene valores NaN o infinitos.")
             ny, nx = arr.shape
             span = float(kwargs.pop("extent_m", 8000.0))
             xs = np.linspace(-0.5 * span, 0.5 * span, nx)
             ys = np.linspace(-0.5 * span, 0.5 * span, ny)
             return DEMVolcanoModel(xs, ys, arr, name=path.stem, **kwargs)
         if arr.ndim == 3:
+            if arr.size > MAX_VOXEL_CELLS:
+                raise ValueError(f"El volumen voxel .npy excede {MAX_VOXEL_CELLS:,} celdas.")
+            if not np.all(np.isfinite(arr)):
+                raise ValueError("El volumen voxel .npy contiene valores NaN o infinitos.")
             half = float(kwargs.pop("half_extent_m", 4000.0))
             zmax = float(kwargs.pop("height_m", 2000.0))
             return VoxelVolcanoModel(
@@ -687,24 +720,33 @@ def _load_numpy(path: Path, **kwargs: Any) -> VolcanoModel:
             )
         raise ValueError(f"Arreglo .npy debe ser 2D (DEM) o 3D (voxel); recibí {arr.ndim}D.")
 
-    bundle = np.load(path, allow_pickle=False)
-    keys = set(bundle.files)
-    if "density_g_cm3" in keys:
-        return VoxelVolcanoModel(
-            density_g_cm3=bundle["density_g_cm3"],
-            x_bounds_m=tuple(float(v) for v in bundle["x_bounds_m"]),
-            y_bounds_m=tuple(float(v) for v in bundle["y_bounds_m"]),
-            z_bounds_m=tuple(float(v) for v in bundle["z_bounds_m"]),
-            name=path.stem,
-        )
-    if "elevation_m" in keys:
-        elev = bundle["elevation_m"]
-        ny, nx = elev.shape
-        xs = bundle["x_m"] if "x_m" in keys else np.linspace(-4000.0, 4000.0, nx)
-        ys = bundle["y_m"] if "y_m" in keys else np.linspace(-4000.0, 4000.0, ny)
-        dens = bundle["density_grid"] if "density_grid" in keys else None
-        return DEMVolcanoModel(xs, ys, elev, name=path.stem, density_grid=dens, **kwargs)
-    raise ValueError(f"El archivo .npz debe contener 'elevation_m' o 'density_g_cm3'; claves: {sorted(keys)}")
+    with np.load(path, allow_pickle=False) as bundle:
+        keys = set(bundle.files)
+        if "density_g_cm3" in keys:
+            dens_arr = bundle["density_g_cm3"]
+            if dens_arr.size > MAX_VOXEL_CELLS:
+                raise ValueError(f"El volumen voxel .npz excede {MAX_VOXEL_CELLS:,} celdas.")
+            if not np.all(np.isfinite(dens_arr)):
+                raise ValueError("density_g_cm3 en .npz contiene valores NaN o infinitos.")
+            return VoxelVolcanoModel(
+                density_g_cm3=dens_arr,
+                x_bounds_m=tuple(float(v) for v in bundle["x_bounds_m"]),
+                y_bounds_m=tuple(float(v) for v in bundle["y_bounds_m"]),
+                z_bounds_m=tuple(float(v) for v in bundle["z_bounds_m"]),
+                name=path.stem,
+            )
+        if "elevation_m" in keys:
+            elev = bundle["elevation_m"]
+            if elev.size > MAX_DEM_CELLS:
+                raise ValueError(f"El arreglo elevation_m .npz excede {MAX_DEM_CELLS:,} celdas.")
+            if not np.all(np.isfinite(elev)):
+                raise ValueError("elevation_m en .npz contiene valores NaN o infinitos.")
+            ny, nx = elev.shape
+            xs = bundle["x_m"] if "x_m" in keys else np.linspace(-4000.0, 4000.0, nx)
+            ys = bundle["y_m"] if "y_m" in keys else np.linspace(-4000.0, 4000.0, ny)
+            dens = bundle["density_grid"] if "density_grid" in keys else None
+            return DEMVolcanoModel(xs, ys, elev, name=path.stem, density_grid=dens, **kwargs)
+        raise ValueError(f"El archivo .npz debe contener 'elevation_m' o 'density_g_cm3'; claves: {sorted(keys)}")
 
 
 def _load_geotiff(path: Path, **kwargs: Any) -> DEMVolcanoModel:
@@ -714,6 +756,8 @@ def _load_geotiff(path: Path, **kwargs: Any) -> DEMVolcanoModel:
         import rasterio  # type: ignore
 
         with rasterio.open(path) as src:
+            if src.width * src.height > MAX_DEM_CELLS:
+                raise ValueError(f"El GeoTIFF excede el límite de {MAX_DEM_CELLS:,} píxeles.")
             elev = src.read(1).astype(float)
             b = src.bounds
             xs = np.linspace(b.left, b.right, elev.shape[1])
@@ -731,13 +775,18 @@ def _load_geotiff(path: Path, **kwargs: Any) -> DEMVolcanoModel:
     except ImportError:
         pass
 
-    # 3. Fallback a Pillow (PIL)
+    # 3. Fallback a Pillow (PIL) con límite contra decompression bombs
     if elev is None:
         try:
             from PIL import Image
 
-            with Image.open(path) as img:
-                elev = np.asarray(img, dtype=float)
+            prev_max = Image.MAX_IMAGE_PIXELS
+            Image.MAX_IMAGE_PIXELS = MAX_DEM_CELLS
+            try:
+                with Image.open(path) as img:
+                    elev = np.asarray(img, dtype=float)
+            finally:
+                Image.MAX_IMAGE_PIXELS = prev_max
         except Exception as exc:
             raise RuntimeError(
                 f"No se pudo leer el GeoTIFF {path}. Instala 'rasterio', 'tifffile' o 'Pillow'."
@@ -745,6 +794,8 @@ def _load_geotiff(path: Path, **kwargs: Any) -> DEMVolcanoModel:
 
     if elev.ndim == 3:
         elev = elev[:, :, 0]
+    if elev.shape[0] * elev.shape[1] > MAX_DEM_CELLS:
+        raise ValueError(f"El GeoTIFF excede el límite de {MAX_DEM_CELLS:,} píxeles.")
     ny, nx = elev.shape
     # Intentar archivo .tfw acompañante si existe
     tfw = path.with_suffix(".tfw")
@@ -773,10 +824,23 @@ def _load_obj(path: Path, **kwargs: Any) -> MeshVolcanoModel:
             if parts[0] == "v" and len(parts) >= 4:
                 verts.append([float(parts[1]), float(parts[2]), float(parts[3])])
             elif parts[0] == "f" and len(parts) >= 4:
-                idxs = [int(tok.split("/")[0]) - 1 for tok in parts[1:]]
+                n_v = len(verts)
+                idxs: list[int] = []
+                for tok in parts[1:]:
+                    raw_idx = int(tok.split("/")[0])
+                    idx = raw_idx + n_v if raw_idx < 0 else raw_idx - 1
+                    if not (0 <= idx < n_v):
+                        raise ValueError(f"Índice de vértice fuera de rango en OBJ: {raw_idx} (vértices={n_v}).")
+                    idxs.append(idx)
                 # Triangular polígonos de >3 vértices en abanico
                 for k in range(1, len(idxs) - 1):
                     faces.append([idxs[0], idxs[k], idxs[k + 1]])
+                    if len(faces) > MAX_MESH_TRIANGLES:
+                        raise ValueError(
+                            f"La malla OBJ excede el límite de {MAX_MESH_TRIANGLES:,} triángulos."
+                        )
+    if not verts or not faces:
+        raise ValueError("El archivo OBJ no contiene vértices ni caras válidas.")
     return MeshVolcanoModel(np.asarray(verts, dtype=float), np.asarray(faces, dtype=int), name=path.stem, **kwargs)
 
 
@@ -790,6 +854,10 @@ def _load_stl(path: Path, **kwargs: Any) -> MeshVolcanoModel:
 
     if is_binary:
         n_tris = struct.unpack("<I", data[80:84])[0]
+        if n_tris <= 0 or n_tris > MAX_MESH_TRIANGLES:
+            raise ValueError(
+                f"Número de triángulos inválido o excesivo en STL binario: {n_tris:,} (máximo {MAX_MESH_TRIANGLES:,})."
+            )
         verts = np.empty((n_tris * 3, 3), dtype=float)
         offset = 84
         for i in range(n_tris):
@@ -808,8 +876,14 @@ def _load_stl(path: Path, **kwargs: Any) -> MeshVolcanoModel:
         if s.startswith("vertex "):
             parts = s.split()
             verts_list.append([float(parts[1]), float(parts[2]), float(parts[3])])
+            if len(verts_list) // 3 > MAX_MESH_TRIANGLES:
+                raise ValueError(
+                    f"La malla STL ASCII excede el límite de {MAX_MESH_TRIANGLES:,} triángulos."
+                )
     verts = np.asarray(verts_list, dtype=float)
     n_tris = len(verts) // 3
+    if n_tris <= 0:
+        raise ValueError("El archivo STL ASCII no contiene triángulos válidos.")
     faces = np.arange(n_tris * 3, dtype=int).reshape((n_tris, 3))
     return MeshVolcanoModel(verts[: n_tris * 3], faces, name=path.stem, **kwargs)
 
@@ -849,6 +923,11 @@ def load_volcano_model(source: str | Path | dict[str, Any], **kwargs: Any) -> Vo
         if key in {"antisana", "antisana_3d"}:
             return ParametricVolcano3D.antisana_3d(**kwargs)
         raise FileNotFoundError(f"No se encontró el archivo de modelo volcánico: {path}")
+
+    if path.stat().st_size > MAX_VOLCANO_FILE_BYTES:
+        raise ValueError(
+            f"El archivo excede el tamaño máximo permitido ({MAX_VOLCANO_FILE_BYTES // (1024 * 1024)} MB)."
+        )
 
     ext = path.suffix.lower()
     if ext == ".asc":

@@ -55,28 +55,28 @@ def main() -> int:
         print(f"Resolución angular media:    {summary.get('mean_angular_resolution_deg', 0):.2f}°")
 
     # Cargar arreglos de eventos
-    data = np.load(events_file)
-    print("\nArreglos disponibles en events.npz:")
-    print("  " + ", ".join(data.files))
+    with np.load(events_file, allow_pickle=False) as data:
+        print("\nArreglos disponibles en events.npz:")
+        print("  " + ", ".join(data.files))
 
-    if "event_total_edep_mev" in data:
-        edeps = data["event_total_edep_mev"]
-        nonzero = edeps[edeps > 0]
-        if len(nonzero) > 0:
-            print("\nDistribución de Energía Depositada Total [MeV]:")
-            print(f"  Media:     {np.mean(nonzero):.2f} MeV")
-            print(f"  Mediana:   {np.median(nonzero):.2f} MeV")
-            print(f"  Desv. Est: {np.std(nonzero):.2f} MeV")
-            print(f"  Percentil [10, 50, 90]: {np.percentile(nonzero, [10, 50, 90]).round(2)}")
+        if "event_total_edep_mev" in data:
+            edeps = data["event_total_edep_mev"]
+            nonzero = edeps[edeps > 0]
+            if len(nonzero) > 0:
+                print("\nDistribución de Energía Depositada Total [MeV]:")
+                print(f"  Media:     {np.mean(nonzero):.2f} MeV")
+                print(f"  Mediana:   {np.median(nonzero):.2f} MeV")
+                print(f"  Desv. Est: {np.std(nonzero):.2f} MeV")
+                print(f"  Percentil [10, 50, 90]: {np.percentile(nonzero, [10, 50, 90]).round(2)}")
 
-    if "event_total_n_fired" in data:
-        fired = data["event_total_n_fired"]
-        nonzero_fired = fired[fired > 0]
-        if len(nonzero_fired) > 0:
-            print("\nDistribución de Celdas Disparadas (p.e.):")
-            print(f"  Media:     {np.mean(nonzero_fired):.1f} p.e.")
-            print(f"  Mediana:   {np.median(nonzero_fired):.1f} p.e.")
-            print(f"  Percentil [10, 50, 90]: {np.percentile(nonzero_fired, [10, 50, 90]).round(1)}")
+        if "event_total_n_fired" in data:
+            fired = data["event_total_n_fired"]
+            nonzero_fired = fired[fired > 0]
+            if len(nonzero_fired) > 0:
+                print("\nDistribución de Celdas Disparadas (p.e.):")
+                print(f"  Media:     {np.mean(nonzero_fired):.1f} p.e.")
+                print(f"  Mediana:   {np.median(nonzero_fired):.1f} p.e.")
+                print(f"  Percentil [10, 50, 90]: {np.percentile(nonzero_fired, [10, 50, 90]).round(1)}")
 
     if "event_angular_error_deg" in data:
         errs = data["event_angular_error_deg"]

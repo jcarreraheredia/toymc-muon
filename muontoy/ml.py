@@ -377,7 +377,9 @@ def extract_layer_activations(
 ) -> dict[str, Any]:
     """Ejecuta un paso forward real y captura activaciones intermedias para animación."""
     raw = np.asarray(x_raw, dtype=np.float32)
-    zscore = ((raw - scaler_mean) / (scaler_std + 1e-6)).astype(np.float32)
+    mean_arr = np.asarray(scaler_mean, dtype=np.float32)
+    std_arr = np.asarray(scaler_std, dtype=np.float32)
+    zscore = ((raw - mean_arr) / (std_arr + 1e-6)).astype(np.float32)
     x_t = torch.from_numpy(zscore).unsqueeze(0).to(device)
 
     model.eval()
@@ -503,28 +505,28 @@ def _load_dataset_bundle(dataset_dir_or_dict: str | Path | dict[str, Any]) -> di
         return dataset_dir_or_dict
     p = Path(dataset_dir_or_dict)
     npz_path = p / "dataset.npz" if p.is_dir() else p
-    data = np.load(npz_path, allow_pickle=True)
-    meta_path = (p / "metadata.json") if p.is_dir() else p.parent / "metadata.json"
-    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
-    out: dict[str, Any] = {
-        "X_train": data["X_train"].astype(np.float32),
-        "y_train": data["y_train"].astype(np.int64),
-        "subtype_train": data["subtype_train"].astype(np.int64),
-        "X_val": data["X_val"].astype(np.float32),
-        "y_val": data["y_val"].astype(np.int64),
-        "subtype_val": data["subtype_val"].astype(np.int64),
-        "X_test": data["X_test"].astype(np.float32),
-        "y_test": data["y_test"].astype(np.int64),
-        "subtype_test": data["subtype_test"].astype(np.int64),
-        "feature_names": [str(x) for x in data["feature_names"].tolist()] if "feature_names" in data.files else list(FEATURE_NAMES),
-        "metadata": meta,
-    }
-    if "geometry_names" in data.files:
-        out["geometry_names"] = [str(x) for x in data["geometry_names"].tolist()]
-    for split in ("train", "val", "test"):
-        k = f"geometry_{split}"
-        if k in data.files:
-            out[k] = data[k].astype(np.int64)
+    with np.load(npz_path, allow_pickle=False) as data:
+        meta_path = (p / "metadata.json") if p.is_dir() else p.parent / "metadata.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        out: dict[str, Any] = {
+            "X_train": data["X_train"].astype(np.float32),
+            "y_train": data["y_train"].astype(np.int64),
+            "subtype_train": data["subtype_train"].astype(np.int64),
+            "X_val": data["X_val"].astype(np.float32),
+            "y_val": data["y_val"].astype(np.int64),
+            "subtype_val": data["subtype_val"].astype(np.int64),
+            "X_test": data["X_test"].astype(np.float32),
+            "y_test": data["y_test"].astype(np.int64),
+            "subtype_test": data["subtype_test"].astype(np.int64),
+            "feature_names": [str(x) for x in data["feature_names"].tolist()] if "feature_names" in data.files else list(FEATURE_NAMES),
+            "metadata": meta,
+        }
+        if "geometry_names" in data.files:
+            out["geometry_names"] = [str(x) for x in data["geometry_names"].tolist()]
+        for split in ("train", "val", "test"):
+            k = f"geometry_{split}"
+            if k in data.files:
+                out[k] = data[k].astype(np.int64)
     return out
 
 
@@ -823,8 +825,8 @@ def train_and_benchmark(
             "hidden_dim": hidden_dim,
             "n_blocks": n_blocks,
             "dropout": dropout,
-            "scaler_mean": scaler_mean,
-            "scaler_std": scaler_std,
+            "scaler_mean": scaler_mean.astype(np.float32).tolist(),
+            "scaler_std": scaler_std.astype(np.float32).tolist(),
             "temperature": float(temperature),
             "threshold": float(dnn_thr),
             "feature_names": feature_names,
@@ -865,7 +867,7 @@ class MLMuonFilter:
         candidate = Path(raw_path) if raw_path else DEFAULT_MODEL_PATH
         if candidate.exists():
             try:
-                ckpt = torch.load(candidate, map_location=self.device, weights_only=False)
+                ckpt = torch.load(candidate, map_location=self.device, weights_only=True)
                 net = MuonResidualDNN(
                     input_dim=int(ckpt["input_dim"]),
                     hidden_dim=int(ckpt["hidden_dim"]),

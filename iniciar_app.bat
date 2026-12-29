@@ -42,7 +42,7 @@ if errorlevel 1 (
 echo Iniciando MuonToy en http://localhost:8501 ...
 echo (Cierra esta ventana cuando termines de usar la app.)
 echo.
-%PY_EXE% -m streamlit run app.py
+%PY_EXE% -m streamlit run app.py --server.address 127.0.0.1
 if errorlevel 1 (
     echo.
     echo [ERROR] La aplicacion se detuvo con un error.

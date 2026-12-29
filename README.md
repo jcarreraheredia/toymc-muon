@@ -3,8 +3,8 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-77%20passed-brightgreen)
-![Branch](https://img.shields.io/badge/branch-volcano--ml-informational)
+![Tests](https://img.shields.io/badge/pytest-82%20passed-brightgreen)
+![Branch](https://img.shields.io/badge/branch-main%20%3D%20volcano--ml-informational)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
 ---
@@ -13,7 +13,7 @@ A modular, pure-Python Monte Carlo simulator for designing and characterizing **
 
 | Branch | Purpose | Dependencies |
 | --- | --- | --- |
-| **`volcano-ml`** *(this branch)* | Full volcanic muography & ML simulator: 6 scintillator shapes, multi-plate Pb shield, continuous Guan-2015 flux, 3D heterogeneous volcano with multi-format loader, 45k dataset generator, PyTorch Residual DNN trained & benchmarked vs. GBDT and classical cuts. | Adds PyTorch, scikit-learn, Pillow, ReportLab |
+| **`main` / `volcano-ml`** *(synchronized, v2.0)* | Full volcanic muography & ML simulator: 6 scintillator shapes, multi-plate Pb shield, continuous Guan-2015 flux, 3D heterogeneous volcano with hardened multi-format loader, 60k multi-geometry dataset pipeline, CUDA-trained PyTorch Residual DNN benchmarked vs. GBDT and classical cuts, curated v2.0 `results/`, and security hardening. | Adds PyTorch, scikit-learn, Pillow, ReportLab |
 | **`simple-geometry`** | Lightweight, faithful zero-PyTorch simulator focused purely on comparing 6 scintillator geometries. | NumPy, SciPy, Matplotlib, Plotly, Streamlit |
 
 ---
@@ -149,14 +149,24 @@ python scripts/analyze_run.py --dir results/default
 
 ---
 
+## Security & Robustness Hardening (v2.0)
+
+- **Safe deserialization only:** `models/muon_dnn_volcano.pt` stores plain Python lists (`scaler_mean`/`scaler_std`) and loads strictly with `torch.load(..., weights_only=True)`; every `.npz`/`.npy` reader enforces `allow_pickle=False`.
+- **Hardened 3D volcano loaders (`muontoy/volcano_model.py`):** 15 MB file-size limit, DEM/voxel dimension limits (`4M` / `16.7M` cells), `50,000` triangle limit in `.obj`/`.stl`, OBJ face-index bounds checks, Pillow `MAX_IMAGE_PIXELS` guard against decompression bombs, and `cKDTree` replacement for scattered CSV/XYZ interpolation.
+- **Safe web & CI defaults:** guaranteed temporary-file cleanup on uploads, HTML escaping in dynamic chips/captions, scan input validation and `15`-point limit, bounded session history (`10` runs), read-only `MUONTOY_PUBLIC_MODE=1` disk guard (auto-enabled on Streamlit Community Cloud), `maxUploadSize = 15`, `127.0.0.1` bind in `iniciar_app.bat`, upper-bounded `requirements.txt`, and `permissions: contents: read` in `.github/workflows/ci.yml`.
+
+## Curated v2.0 Results
+
+Reference runs (`500` events, `seed=12345`) for `volcano_cotopaxi_ml` (with live `residual_dnn` inference) and all 6 scintillator geometries are tracked under [`results/`](results/README.md).
+
 ## Verification
 
 ```bash
 python -m pytest -q
-# 77 passed
+# 82 passed
 ```
 
-The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, and end-to-end smoke runs.
+The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, end-to-end smoke runs, and security/robustness checks (`tests/test_security.py`).
 
 ---
 
@@ -167,11 +177,12 @@ toymc-muon/
 ├── .streamlit/config.toml          # Streamlit theme & server defaults
 ├── configs/                        # YAML presets (default, beam, tiles)
 ├── docs/                           # PDF manuals, bibliography & Spanish logs
-│   ├── BIBLIOGRAFIA_ES.md          # Verified bibliography (34 references)
+│   ├── BIBLIOGRAFIA_ES.md          # Verified bibliography (38 references)
 │   ├── BITACORA_ES.md
 │   ├── DEPLOY_WINDOWS_ES.md        # Windows double-click & cloud deploy guide
 │   ├── PRESENTACION_ES.md
 │   ├── INSTRUCCIONES_UBUNTU_ES.md
+│   ├── arquitectura_ml_muontoy.png # 300 DPI ML architecture diagram
 │   ├── referencias.bib             # BibTeX catalog (LaTeX / Zotero)
 │   ├── Propuesta_Tecnica_Muografia_Volcan.pdf
 │   ├── Informe_Ejecutivo_Muografia_Lab.pdf
@@ -196,8 +207,10 @@ toymc-muon/
 │   ├── trigger.py                  # Coincidence logic & accidental rate
 │   ├── ui_plots.py                 # Presets, helpers & Plotly figures
 │   └── volcano.py                  # Quasi-horizontal muography & ToF mode
-├── scripts/                        # Helper CLI & PDF report generators
-├── tests/                          # 52 automated pytest unit/physics/UI tests
+├── results/                        # Curated v2.0 reference runs & index
+│   └── README.md
+├── scripts/                        # Helper CLI, training & diagram scripts
+├── tests/                          # 82 automated pytest unit/physics/ML/security tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher

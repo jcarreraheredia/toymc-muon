@@ -1,0 +1,89 @@
+{
+  "version": "0.1.0",
+  "geometry_kind": "tiles",
+  "n_events": 500,
+  "n_boxes": 36,
+  "n_sipm": 36,
+  "scintillator_volume_cm3": 3600.0,
+  "n_hits": 121,
+  "n_channel_hits": 141,
+  "n_cross_all_layers": 17,
+  "n_triggered": 24,
+  "n_trigger_cross_all": 17,
+  "n_tracks_reconstructed": 34,
+  "n_stopped_in_lead": 0,
+  "n_rejected_by_ml": 0,
+  "n_absorbed_in_volcano": 0,
+  "n_rejected_by_tof": 0,
+  "volcano_mode_enabled": false,
+  "volcano_model_type": "none",
+  "volcano_rock_path_m": 0.0,
+  "volcano_e_min_gev": 0.0,
+  "tof_filter_enabled": false,
+  "tof_fast_output_ps": 300.0,
+  "tof_rejection_factor": 0.0,
+  "lead_shield_enabled": false,
+  "lead_thickness_cm": 0.0,
+  "lead_n_plates": 0,
+  "ml_filter_enabled": false,
+  "ml_model_loaded": "residual_dnn",
+  "environmental_background_enabled": false,
+  "volcanic_environment": "cotopaxi",
+  "tracking_efficiency": 1.4166666666666667,
+  "mean_angular_resolution_deg": 14.78835409238549,
+  "trigger_efficiency": 1.0,
+  "trigger_efficiency_uncertainty": 0.0,
+  "overall_efficiency": 0.048,
+  "overall_efficiency_uncertainty": 0.009559916317625379,
+  "weighted_rate_hz": 1.759291886010284,
+  "rate_uncertainty_hz": 0.3503892335111592,
+  "source_rate_hz": 36.651914291880914,
+  "mean_edep_mev_per_box_hit": 2.0059035923606015,
+  "mean_n_pe_per_channel": 674.0992907801418,
+  "mean_n_fired_per_channel": 744.1914893617021,
+  "mean_total_edep_mev": 5.644519411061226,
+  "seed": 12345,
+  "source_kind": "cosmic",
+  "flux_model": "cos_power",
+  "material": "EJ200",
+  "layers": [
+    {
+      "name": "T1",
+      "kind": "tiles",
+      "z_cm": 0.0
+    },
+    {
+      "name": "T2",
+      "kind": "tiles",
+      "z_cm": 10.0
+    },
+    {
+      "name": "T3",
+      "kind": "tiles",
+      "z_cm": 20.0
+    },
+    {
+      "name": "T4",
+      "kind": "tiles",
+      "z_cm": 30.0
+    }
+  ],
+  "trigger": {
+    "min_layers": 3,
+    "threshold_pe": 10.0,
+    "window_ns": 20.0
+  },
+  "sipm": {
+    "pde": 0.4,
+    "microcells": 22000,
+    "crosstalk": 0.1,
+    "dcr_hz": 100000.0
+  },
+  "light": {
+    "coupling_efficiency": 0.1
+  },
+  "energy_loss": {
+    "model": "constant",
+    "straggling_fraction": 0.1
+  }
+}

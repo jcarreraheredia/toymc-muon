@@ -1,186 +1,142 @@
-# Avance del Proyecto: Simulador Monte Carlo didáctico para Muones Cósmicos (`muontoy`)
+# Avance del Proyecto: Simulador Monte Carlo para Muografía Volcánica (`muontoy` v2.0)
 
-**Fecha de presentación:** Noviembre 2026  
-**Autor:** Equipo de desarrollo `muontoy`  
-**Estado:** Versión 1.0 completa (100% de capacidades implementadas con comprobación física)  
-**Calidad de software:** 33 pruebas unitarias y físicas pasando (`pytest: 33 passed`)
+**Fecha de actualización:** Diciembre 2026
+**Ramas sincronizadas:** `main` y `volcano-ml` (rama ligera sin PyTorch: `simple-geometry`)
+**Estado:** Versión 2.0 completa (física volcánica 3D, 6 geometrías, ML entrenado en CUDA, app web y endurecimiento de seguridad)
+**Calidad de software:** Suite automatizada `pytest` (82 pruebas: física, geometría, ML, volcán 3D y seguridad) + CI en GitHub Actions
 
 ---
 
 ## 1. Resumen Ejecutivo y Motivación
 
-El objetivo de este proyecto es desarrollar un **simulador Monte Carlo modular y transparente** para el diseño y caracterización de un telescopio/detector de muones cósmicos basado en **centelladores plásticos (EJ-200) y fotomultiplicadores de silicio (SiPMs)**.
+El objetivo de `muontoy` es proporcionar un **simulador Monte Carlo modular, transparente y reproducible** para el diseño y caracterización de telescopios de **muones cósmicos** basados en **centelladores plásticos (EJ-200 / BC-408)** y **fotomultiplicadores de silicio (SiPM onsemi `MicroFC-60035`)**, orientado a la **muografía volcánica en los Andes ecuatorianos (Cotopaxi y Antisana)**.
 
 ### ¿Por qué simular antes de construir?
-Construir un detector físico implica costos de materiales y mecanizado (plásticos centelladores, SiPMs, fuentes de alto voltaje, módulos de coincidencia y tarjetas de digitalización). Mediante esta simulación podemos:
-1. **Evaluar geometrías**: comparar configuraciones de barras cruzadas ($X$–$Y$–$X$–$Y$) frente a arreglos de baldosas (*tiles*).
-2. **Optimizar dimensiones**: elegir espesores, anchos y longitudes óptimas para maximizar la tasa de eventos útiles minimizando el volumen de centellador.
-3. **Definir el sistema de trigger**: determinar el umbral de fotoelectrones y la ventana de coincidencia temporal necesarios para rechazar cuentas oscuras sin perder muones.
-4. **Predecir la tasa física experimental**: calcular cuántos eventos por segundo ($Hz$) se medirán en el laboratorio con sus correspondientes incertidumbres estadísticas.
+1. **Comparar 6 geometrías de centelladores** (barras rectangulares, baldosas, barras triangulares encastradas tipo MURAVES/MINOS, tubos sólidos/huecos, pirámides truncadas y hexágonos tipo panal) con intersecciones y volúmenes 3D exactos.
+2. **Evaluar estrategias de supresión de fondo**: blindaje multi-placa de plomo (Pb), enfriamiento natural en montaña, Tiempo de Vuelo bidireccional (ToF) y filtrado por Machine Learning.
+3. **Estimar tasas y viabilidad volcánica**: predecir opacidad integrada en roca, energía mínima `E_min`, precisión estadística en densidad y tiempos de campaña mediante modelos 3D heterogéneos.
+4. **Entrenar y validar clasificadores de IA de forma reproducible** antes de recolectar datos reales en campo.
 
 ---
 
-## 2. Diagrama de la Cadena de Simulación
+## 2. Cadena Completa de Simulación (v2.0)
 
-El código modela evento a evento el camino físico completo del muón a través del detector:
-
+```text
+[1. Fuente Cósmica]
+      (cos^n(theta), haz de calibración, o flujo continuo acoplado E-theta Guan 2015)
+      |
+      v
+[2. Transporte en Volcán 3D Heterogéneo]
+      (ParametricVolcano3D o archivos DEM / voxel / malla OBJ/STL; Groom et al. 2001)
+      |
+      v
+[3. Geometría 3D (6 formas) + Blindaje Multi-Placa Pb]
+      (Intersección exacta rayo-sólido, MCS Highland/Lynch-Dahl y atenuación gamma)
+      |
+      v
+[4. Pérdida de Energía (dE/dx) y Transporte Óptico]
+      (Landau asimétrico Chambers-Mallows-Stuck, Poisson ~10^4 ph/MeV, atenuación)
+      |
+      v
+[5. Fotodetección SiPM MicroFC-60035 y Ruido Ambiental]
+      (PDE, saturación de 18,980 microceldas, DCR térmico, OCT, afterpulsing, gammas)
+      |
+      v
+[6. Trigger, Tracking 3D por Centroide Ponderado y ToF]
+      (Coincidencia temporal, ajuste lineal 3D, ángulo de quiebre kink y Δt ToF)
+      |
+      v
+[7. Filtrado PyTorch Residual DNN (16 observables)]
+      (Calibración por temperatura, checkpoint weights_only=True, inferencia en vivo)
 ```
-[1. Fuente Cósmica] 
-      │  (Dirección ~ cosⁿθ, Energía ~ E⁻²˙⁷, Posición uniforme)
-      ▼
-[2. Trazado de Rayos 3D]
-      │  (Intersección analítica rayo-caja -> longitud L recorrida)
-      ▼
-[3. Pérdida de Energía (dE/dx)]
-      │  (Partícula MIP: ~2 MeV/cm + straggling gaussiano)
-      ▼
-[4. Transporte Óptico]
-      │  (Centelleo Poisson, atenuación exponencial, acoplamiento)
-      ▼
-[5. Fotodetección en SiPM]
-      │  (PDE binomial, saturación de microceldas, DCR, crosstalk)
-      ▼
-[6. Lógica de Coincidencia / Trigger]
-      │  (Umbral en fotoelectrones y ventana temporal entre capas)
-      ▼
-[7. Cálculo de Tasas e Incertidumbres]
-         (Pesos Monte Carlo, tasas en Hz, errores binomiales ± σ)
-```
 
 ---
 
-## 3. Fundamento Físico y Matemático Detallado
+## 3. Fundamento Físico y Novedades Principales frente a v1.0
 
-### 3.1. Generación de Muones Cósmicos (`source.py`)
-A nivel del mar, los muones secundarios producidos por rayos cósmicos tienen una distribución angular cenital característica:
-$$I(\theta) \propto \cos^n(\theta), \quad \theta \in [0, \pi/2)$$
+### 3.1. Flujo Continuo Acoplado Guan-2015 y Rotación de Marco (`source.py`)
+Además del muestreo tradicional $\cos^n\theta$ (conservando `cos_power: 10.0` en `configs/default.yaml`), v2.0 implementa la parametrización de **Guan et al. (2015)** con curvatura terrestre ($\cos\theta^*$) y decaimiento atmosférico de muones casi horizontales. Los rayos celestes se rotan explícitamente al marco inclinado del telescopio (`telescope_frame_basis(tilt_deg)`) preservando el vector exacto de línea de visión (`los_dx`, `los_dy`, `los_dz`) para el ray-tracing sobre el volcán.
 
-Para muestrear esta distribución sin rechazo, se utiliza el **método de la transformada inversa** de la función de distribución acumulada (CDF):
-$$\cos(\theta) = u^{\frac{1}{n+1}}, \quad u \sim \mathcal{U}(0, 1)$$
+### 3.2. Seis Geometrías de Centelladores y Tracking Ponderado (`geometry.py`, `tracking.py`)
+- `bars`: barras rectangulares cruzadas X-Y-X-Y.
+- `tiles`: matrices de baldosas cuadradas.
+- `triangular_bars`: prismas triangulares entrelazados que mejoran la resolución por interpolación de carga.
+- `tubes`: cilindros sólidos o huecos orientables (`x`, `y`, `z`).
+- `pyramids`: pirámides o troncos piramidales cuadrados.
+- `hexagons`: celdas hexagonales en empaquetamiento compacto.
 
-- El valor esperado analítico es: $\mathbb{E}[\cos\theta] = \frac{n+1}{n+2}$.
-- La energía se muestrea siguiendo una ley de potencias diferencial: $\frac{dN}{dE} \propto E^{-2.7}$ entre $1\text{ GeV}$ y $100\text{ GeV}$.
-- Se normaliza el flujo mediante el factor de área y ángulo sólido para calcular la tasa total esperada de la fuente ($R_\text{fuente}$ en Hz). Cada muón generado tiene un peso estadístico:
-  $$w = \frac{R_\text{fuente}}{N_\text{eventos}}$$
+La reconstrucción 3D utiliza centroides ponderados por fotoelectrones en cada capa y calcula además el ángulo de quiebre frontal-trasero (`kink_angle_deg`) para detectar dispersión múltiple.
 
-### 3.2. Geometría y Trazado de Rayos (`geometry.py`)
-- Se define un arreglo configurable de barras y planos en 3D.
-- Por cada muón y por cada barra, se resuelve el problema de intersección línea-caja mediante el algoritmo de planos delimitadores (*slab method*).
-- Si hay intersección, se obtienen los puntos de entrada y salida, determinando la distancia recorrida $L$ dentro del material y el centroide del impacto.
-
-### 3.3. Depósito de Energía y Centelleo (`energy_loss.py`, `light.py`)
-- Los muones son partículas de ionización mínima (MIP). En plástico EJ-200 (densidad $\approx 1.023\text{ g/cm}^3$), la pérdida promedio es de aproximadamente $2.0\text{ MeV/cm}$.
-- **Modelo de fluctuación**:
-  - **Gaussiano tradicional**: $\Delta E \sim \mathcal{N}(\mu = (dE/dx)L, \, \sigma = f \cdot \mu)$.
-  - **Distribución asimétrica de Landau**: muestreada mediante el algoritmo de Chambers-Mallows-Stuck para variables alfa-estables ($\alpha=1, \beta=1$), reflejando el Most Probable Value (MPV $\approx 1.8\text{ MeV/cm}$) y la cola de electrones delta ($\delta$-rays).
-- El plástico produce $\sim 10\,000\text{ fotones/MeV}$. El número exacto de fotones producidos sigue una distribución de Poisson:
-  $$N_\gamma \sim \operatorname{Poisson}(\text{Yield} \cdot \Delta E)$$
-- Se modela la atenuación óptica en la barra de longitud $\lambda \approx 380\text{ cm}$ y la eficiencia de acoplamiento óptico hacia el SiPM en el extremo.
-
-### 3.4. Respuesta del SiPM (`sipm.py`)
-El fotomultiplicador de silicio no es un detector lineal infinito; consta de un número finito de microceldas (por ejemplo, $22\,000$ celdas de $50\,\mu\text{m}$):
-- **Eficiencia de fotodetección (PDE)**: probabilidad de que un fotón genere un fotoelectrón primario ($\text{PDE} \approx 40\%$).
-- **Saturación**: si inciden $N_\text{pe}$ fotoelectrones en $N_\text{celdas}$, el número promedio de celdas disparadas es:
-  $$N_\text{disparadas} = N_\text{celdas} \left(1 - \exp\left(-\frac{N_\text{pe}}{N_\text{celdas}}\right)\right)$$
-- **Efectos estocásticos**: se añaden pulsos oscuros (*Dark Count Rate* Poissoniano) y *crosstalk* óptico entre celdas vecinas.
-- **Carga y tiempo**: se calcula la carga total en picoculombios ($Q = N_\text{fired} \cdot \text{ganancia} \cdot e$) y el tiempo de arribo con jitter temporal gaussiano y decaimiento exponencial del centellador ($\tau \approx 2.1\text{ ns}$).
-
-### 3.5. Trigger e Incertidumbres Estadísticas (`trigger.py`, `simulate.py`)
-- **Lógica de coincidencia**: el evento dispara el detector si al menos $M$ capas (ej. 3 de 4) superan un umbral (ej. 10 fotoelectrones) dentro de una ventana temporal estricta ($\Delta t \le 20\text{ ns}$).
-- **Incertidumbre estadística binomial**: la eficiencia muestral $p = K/N$ tiene un error estándar dado por:
-  $$\sigma_p = \sqrt{\frac{p(1-p)}{N}}$$
-- **Tasa física ponderada**:
-  $$R_\text{trigger} = \sum_{i \in \text{trig}} w_i = R_\text{fuente} \cdot p_\text{overall}$$
-  $$\sigma_R = R_\text{fuente} \cdot \sigma_{p_\text{overall}} = R_\text{fuente} \sqrt{\frac{p(1-p)}{N}}$$
-  Esta incertidumbre decrece formalmente como $1/\sqrt{N}$, lo que permite cuantificar el error estadístico de la simulación.
-
-### 3.6. Reconstrucción de Trazas y Resolución Angular (`tracking.py`)
-- Los planos de barras $X$ miden la coordenada $y(z)$ y los planos $Y$ miden $x(z)$.
-- Para cada evento con trigger, se realiza un **ajuste lineal por mínimos cuadrados en 3D**:
-  $$x(z) = x_0 + m_x \cdot z, \quad y(z) = y_0 + m_y \cdot z$$
-- Se reconstruyen la dirección cenital $\theta_\text{reco} = \arctan\sqrt{m_x^2 + m_y^2}$ y azimutal $\phi_\text{reco}$.
-- Se calcula la **resolución angular 3D** $\Delta\psi = \arccos(\vec{u}_\text{true} \cdot \vec{u}_\text{reco})$, obteniendo la dispersión experimental del telescopio ($\approx 5^\circ - 7^\circ$).
-
-### 3.7. Coincidencias Accidentales y Fondo de Ruido (`trigger.py`)
-- Mediante combinatoria analítica, se calcula la tasa accidental debida a cuentas oscuras térmicas (DCR) de los SiPMs:
-  $$R_\text{acc} = M \cdot (\Delta t)^{M-1} \prod_{i=1}^M R_i$$
-  Para ventanas de $\Delta t = 20\text{ ns}$ y umbral de $10\text{ p.e.}$, el fondo accidental es despreciable ($< 10^{-10}\text{ Hz}$), validando la pureza del trigger.
+### 3.3. Blindaje Multi-Placa de Plomo y Volcán 3D Multi-Formato (`shield.py`, `volcano_model.py`)
+- `LeadShield` soporta `1` a `N` placas de plomo ordenadas según la dirección de propagación del muón, avanzando exactamente a cada plano `z = z_Pb` (sin el artefacto de pivote de la versión temprana), aplicando dispersión múltiple de Coulomb (Highland / Lynch–Dahl), pérdida radiativa y atenuación gamma.
+- `volcano_model.py` incorpora `ParametricVolcano3D` (basamento denso `2.85 g/cm^3`, edificio andesítico `2.50 g/cm^3`, conducto/cámara de baja densidad `1.55–1.75 g/cm^3`) y cargadores validados para `.asc`, `.csv`, `.xyz`, `.npz`, `.npy`, `.tif/.tiff`, `.obj` y `.stl`.
 
 ---
 
-## 4. Resultados Experimentales del Modelo
+## 4. Pipeline de Machine Learning Entrenado en CUDA (60,000 eventos)
 
-### 4.1. Estudio de Aceptancia vs. Flujo en Función de $n$
-Al variar el exponente angular $n$ de la fuente cósmica ($\cos^n\theta$), se observa un fenómeno físico fundamental:
-- Al aumentar $n$, la distribución se hace más vertical, por lo que **la fracción geométrica de muones que atraviesan el detector sube**.
-- Sin embargo, el **flujo total integrado en el hemisferio disminuye**.
-- El producto de ambos efectos produce una tasa física de coincidencia prácticamente estable ($\approx 0.8 - 1.0\text{ Hz}$):
+Se construyó un dataset unificado multiclase de **60,000 eventos** (`10,000 x 6` geometrías; `train=42,000`, `val=9,000`, `test=9,000`) con **16 observables físicos** y 5 poblaciones (`signal_volcano_muon`, `soft_scattered_muon`, `backward_sky_muon`, `gamma_compton_em`, `accidental_sipm_noise`), entrenado en una GPU **NVIDIA GeForce GTX 1650** (`torch 2.14.1+cu126`, `38.9 MiB` VRAM pico, `134.4 s` en total).
 
-| Configuración | `cos_power` ($n$) | Cruzan todo | Triggers | Eficiencia Global | Tasa de Fuente | Tasa Estimada de Trigger |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Caso base original | $2.0$ | 143 | 191 | $3.82\% \pm 0.27\%$ | $23.46\text{ Hz}$ | $0.896 \pm 0.063\text{ Hz}$ |
-| Intermedio | $4.0$ | 232 | 315 | $6.30\% \pm 0.34\%$ | $14.07\text{ Hz}$ | $0.887 \pm 0.048\text{ Hz}$ |
-| Configuración actual | $10.0$ | 463 | 613 | $12.26\% \pm 0.46\%$ | $6.40\text{ Hz}$ | $0.784 \pm 0.030\text{ Hz}$ |
-| Isotrópico | $0.0$ | 50 | 71 | $1.42\% \pm 0.17\%$ | $70.37\text{ Hz}$ | $0.999 \pm 0.117\text{ Hz}$ |
+### 4.1. Comparativa Global en Conjunto de Test (`9,000` eventos)
 
-*(Datos para $5\,000$ eventos con semilla controlada `12345`)*.
+| Modelo | ROC-AUC | PR-AUC | F1 | Brier | ECE | Rechazo fondo @95% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **PyTorch Residual DNN (CUDA)** | **0.9495** | **0.9350** | **0.8589** | **0.0889** | **0.0151** | **78.69%** |
+| GBDT (`HistGradientBoosting`) | 0.9543 | 0.9423 | 0.8656 | 0.0851 | 0.0107 | 79.94% |
+| Cortes clásicos ($\chi^2$ + ToF + kink) | 0.7310 | 0.7138 | 0.5119 | 0.2304 | 0.1473 | 15.39% |
 
-### 4.2. Eficiencia de Detección Intrínseca
-Para los muones que logran atravesar todas las capas del detector, la eficiencia de trigger es del **$100.0\% \pm 0.0\%$**.  
-**Conclusión física:** La limitación en la tasa de conteo no proviene de la sensibilidad de los SiPMs ni del umbral electrónico (las señales típicas superan los $600\text{ p.e.}$, muy por encima del umbral de $10\text{ p.e.}$), sino puramente de la **aceptancia geométrica** del telescopio.
+- **Validación cruzada estratificada (3 folds, `MuonResidualDNN`):** `ROC-AUC = 0.9414 ± 0.0015`, `F1 = 0.8508 ± 0.0021`.
+- **Variables más influyentes (Integrated Gradients):** `kink_angle_deg` (22.9%), `pe_total` (18.5%), `total_edep_mev` (14.5%), `n_fired_layers` (9.4%) y `pe_ratio_max_min` (6.9%).
 
----
+### 4.2. Rendimiento por Geometría y Generalización a Forma No Vista (LOGO)
 
-## 5. Figuras de Diagnóstico Disponibles para la Presentación
+| Geometría | DNN AUC | GBDT AUC | Clásico AUC | DNN Rech@95% | LOGO AUC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bars` | 0.9501 | 0.9573 | 0.7332 | 80.48% | 0.9373 |
+| `triangular_bars` | 0.9676 | 0.9711 | 0.7245 | 83.52% | 0.8313 |
+| `tubes` | 0.9398 | 0.9436 | 0.6861 | 76.97% | 0.9172 |
+| `pyramids` | 0.9140 | 0.9155 | 0.7400 | 70.30% | 0.8867 |
+| `hexagons` | 0.9574 | 0.9636 | 0.7554 | 81.33% | 0.9466 |
+| `tiles` | 0.9587 | 0.9658 | 0.7809 | 81.58% | 0.9503 |
 
-Cada corrida en `results/<nombre>/plots/` genera gráficos listos para diapositivas:
-
-1. **`geometry_3d.png`**: Representación 3D a escala del detector, mostrando las 4 capas de barras ($X_1, Y_1, X_2, Y_2$) y la ubicación puntual de cada SiPM en los extremos.
-2. **`theta_distribution.png`**: Distribución angular de los muones simulados con **barras de error Poisson ($\sqrt{N}$)**, superpuesta a la curva teórica analítica $\cos^n(\theta)\sin(\theta)$ para demostrar convergencia Monte Carlo.
-3. **`edep_spectrum.png`**: Espectro de energía depositada por evento con la línea media indicada (pico MIP típico en torno a $2\text{ MeV}$ por centellador atravesado).
-4. **`pe_spectrum.png`**: Espectro de celdas disparadas / fotoelectrones en los SiPMs, ilustrando la resolución y rango dinámico.
-5. **`hit_map.png`**: Mapa 2D de ocupación de hits por barra y capa, útil para detectar puntos muertos o efectos de borde.
-6. **`energy_vs_pe.png`**: Gráfico de dispersión energía vs. señal del SiPM, que confirma la linealidad del detector y la ausencia de saturación severa para muones cósmicos típicos.
-7. **`angular_resolution.png`**: Histograma del error angular 3D ($\Delta\psi$) con media y valor RMS de resolución para las trazas reconstruidas.
+Diagrama de alta resolución: [`docs/arquitectura_ml_muontoy.png`](arquitectura_ml_muontoy.png).
 
 ---
 
-## 6. Demostración en Vivo: Comandos de Ejecución
+## 5. Aplicación Web Interactiva y Resultados de Referencia
 
-Para reproducir los resultados o hacer una demostración durante la presentación:
+- **Modo Libro (Guiado):** 5 capítulos didácticos con simulaciones en vivo y glosario integrado.
+- **Modo Laboratorio (Libre):** 3 KPIs principales, visor 3D multi-traza e individual, historial de sesión con restauración y deltas `Δ`, Planificador Volcánico con **Mapa 3D / Cargar Modelo**, y panel **Evaluación ML (PyTorch)** con animación paso a paso de activaciones reales (`P1`–`P6`).
+- **Resultados curados v2.0:** la carpeta [`results/`](../results/README.md) contiene 7 corridas reproducibles de referencia (`500` eventos, semilla `12345`), incluyendo `volcano_cotopaxi_ml` con inferencia real de `residual_dnn` y las 6 geometrías de centelladores.
+
+---
+
+## 6. Endurecimiento de Ciberseguridad y Reproducibilidad
+
+- **Sin deserialización insegura (`pickle`):** `torch.load(..., weights_only=True)` para checkpoints PyTorch (listas nativas para `scaler_mean`/`scaler_std`) y `np.load(..., allow_pickle=False)` en todo el repositorio.
+- **Límites defensivos en cargadores 3D:** tope de `15 MB`, validación de dimensiones DEM/voxel, límite de `50,000` triángulos en `.obj`/`.stl`, validación de índices OBJ, protección contra *decompression bombs* en Pillow e interpolación rápida `cKDTree` en CSV disperso.
+- **Protección de despliegue web y CI:** borrado garantizado de archivos temporales, escape HTML, validación de barridos, modo público de solo lectura (`MUONTOY_PUBLIC_MODE=1`), enlace `127.0.0.1` en `iniciar_app.bat` y `permissions: contents: read` en GitHub Actions.
+
+---
+
+## 7. Comandos de Demostración y Reproducibilidad
 
 ```powershell
-# 1. Verificar la suite completa de pruebas físicas y geométricas (33 pruebas)
+# 1. Ejecutar toda la suite de pruebas (física, geometría, ML, volcán 3D y seguridad)
 python -m pytest -q
 
-# 2. Ejecutar la simulación completa (5000 eventos con tracking y errores)
-python -m muontoy run --config configs/default.yaml --events 5000 --out results/presentacion
+# 2. Abrir la aplicación web interactiva
+python -m streamlit run app.py --server.address 127.0.0.1
 
-# 3. Barrido automático de parámetros de geometría (ej. pitch de barras)
-python -m muontoy scan --config configs/default.yaml --param pitch_cm --values 5.0,5.2,5.5,6.0 --events 1000 --out results/scan_pitch
+# 3. Ejecutar la simulación volcánica Cotopaxi + Residual DNN
+python -m muontoy run --config configs/volcano_cotopaxi_ml.yaml --events 500 --seed 12345 --out results/volcano_cotopaxi_ml
 
-# 4. Inspección interactiva de eventos y física de la corrida
-python scripts/analyze_run.py --dir results/presentacion
-
-# 5. Comparar con un haz vertical puro de 4 GeV
-python -m muontoy run --config configs/beam.yaml --out results/beam_demo
-
-# 6. Comparar con una geometría de baldosas (tiles 3x3)
-python -m muontoy run --config configs/tiles.yaml --out results/tiles_demo
+# 4. Reproducir todo el pipeline (dataset 60k, entrenamiento CUDA, diagrama y tests)
+python scripts/reproduce_all.py --events-per-geometry 10000 --seed 42 --device auto
 ```
 
 ---
 
-## 7. Estado del Software: 100% de Objetivos Completados
+## 8. Bibliografía de Respaldo
 
-### Resumen de logros técnicos
-- **Física completa y rigurosa**:
-  - Muestreo angular cósmico $\cos^n\theta$ por inversión de CDF.
-  - Modelo de pérdida de energía dual: Gaussiano o Landau asimétrico con electrones delta.
-  - Fotodetección no lineal en SiPM con saturación de microceldas, DCR y crosstalk.
-  - Reconstrucción de trazas por mínimos cuadrados en planos cruzados $X$–$Y$.
-  - Estimación formal de incertidumbres estadísticas $\sigma_p$ y $\sigma_R$, y cálculo de coincidencias accidentales.
-- **Herramientas de optimización y análisis**:
-  - Módulo de barridos sistemáticos de geometría y trigger (`scan`).
-  - Script de análisis estadístico de eventos (`scripts/analyze_run.py`).
-  - Suite de 33 tests automatizados (`pytest: 33 passed`).
+El catálogo completo de **38 referencias verificadas** (flujo cósmico, Guan 2015, Landau, Groom 2001, SiPM onsemi, MURAVES, Galgóczi 2024, PUMAS, SHAP y geología de Cotopaxi/Antisana) está disponible en [`docs/BIBLIOGRAFIA_ES.md`](BIBLIOGRAFIA_ES.md) y [`docs/referencias.bib`](referencias.bib).
