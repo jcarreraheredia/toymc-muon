@@ -1,14 +1,8 @@
-"""Bucle principal de simulación.
+"""Bucle principal de simulación para la rama volcano-ml.
 
-Para cada muón:
-1. se genera una trayectoria,
-2. se busca en qué centelladores entra,
-3. se calcula la energía depositada,
-4. se generan fotones y se reparten entre los SiPM,
-5. se decide si el evento cumple el trigger.
-
-El resultado es una lista de eventos y otra de "hits" (una entrada por
-centellador y SiPM afectado).
+Soporta las 6 geometrías de centelladores, placas de plomo múltiples (con avance
+exacto hasta z = z_Pb sin artefacto de pivote), fondo ambiental volcánico,
+muografía volcánica (escalar o 3D heterogénea), ToF y filtrado PyTorch ML.
 """
 
 from __future__ import annotations
@@ -22,22 +16,16 @@ from tqdm import tqdm
 from . import __version__
 from .background import generate_environmental_noise
 from .energy_loss import deposit_energy
-from .geometry import build_detector, ray_box_intersection
+from .geometry import build_detector, element_volume_cm3, ray_element_path
 from .light import collect_photons, collection_efficiency, photons_produced
 from .materials import get_material
 from .ml import MLMuonFilter
-from .shield import LeadShield
+from .shield import LeadPlate, LeadShield
 from .sipm import detect
 from .source import generate_muons
 from .tracking import opening_angle_deg, reconstruct_track
 from .trigger import evaluate_trigger
-from .volcano import (
-    GravimetryCoupling,
-    ModularExposureEstimator,
-    TimeOfFlightFilter,
-    TopographicSurvey,
-    calculate_rock_opacity,
-)
+from .volcano import TimeOfFlightFilter, calculate_rock_opacity
 
 
 @dataclass
@@ -70,6 +58,8 @@ class Event:
     tof_direction: str = "FORWARD"
     delta_t_tof_ns: float = float("nan")
     absorbed_in_volcano: bool = False
+    rock_path_m: float = 0.0
+    rock_opacity_mwe: float = 0.0
 
 
 @dataclass
@@ -110,6 +100,22 @@ def _binomial_uncertainty(k: int, n: int) -> float | None:
     return float(np.sqrt(p * (1.0 - p) / n))
 
 
+def _advance_to_plate(
+    ray_origin: np.ndarray,
+    ray_dir: np.ndarray,
+    plate: LeadPlate,
+    c_cm_ns: float,
+) -> tuple[np.ndarray, float]:
+    """Avanza el origen del rayo hasta la intersección exacta con `z = plate.z_cm`."""
+    dz = float(ray_dir[2])
+    if abs(dz) < 1e-12:
+        return ray_origin, 0.0
+    t_hit = (plate.z_cm - float(ray_origin[2])) / dz
+    if t_hit <= 0.0:
+        return ray_origin, 0.0
+    return ray_origin + ray_dir * t_hit, float(t_hit / c_cm_ns)
+
+
 def simulate(
     config: dict[str, Any],
     n_events: int | None = None,
@@ -131,6 +137,8 @@ def simulate(
     muons = generate_muons(config, boxes, n_events, rng)
 
     layer_names = [str(layer["name"]) for layer in config["detector"]["layers"]]
+    layer_kinds = sorted({str(layer.get("kind", "bars")).lower() for layer in config["detector"]["layers"]})
+    geometry_kind = layer_kinds[0] if len(layer_kinds) == 1 else "mixed"
     n_layers = len(layer_names)
     sipm_config = config["sipm"]
     trigger_config = config["trigger"]
@@ -139,7 +147,6 @@ def simulate(
     loss_model = str(config.get("energy_loss", {}).get("model", "constant")).lower()
     sigma_time_ns = float(sipm_config["sigma_time_ns"])
 
-    # Velocidad de grupo de la luz en el plástico, en cm/ns.
     c_cm_ns = 29.9792458
     v_group_cm_ns = c_cm_ns / material.refractive_index
 
@@ -147,21 +154,20 @@ def simulate(
     hits: list[Hit] = []
     box_edep_values: list[float] = []
 
-    # Modelos avanzados: Placa de plomo, fondo ambiental y filtro de Deep Learning
     lead_shield = LeadShield(config.get("lead_shield", {}))
     ml_filter = MLMuonFilter(config.get("ml_filter", {}))
     env_config = config.get("environmental_background", {})
-    lead_attenuation = lead_shield.gamma_transmission_factor()
 
-    # Muografía volcánica y Tiempo de Vuelo (ToF)
     volcano_cfg = config.get("volcano_mode", {})
     volcano_enabled = bool(volcano_cfg.get("enabled", False))
     rock_path_m = float(volcano_cfg.get("rock_path_m", 800.0))
     rock_density = float(volcano_cfg.get("rock_density_g_cm3", 2.65))
+    volcano_model_type = str(volcano_cfg.get("model_type", "scalar")).lower()
     opacity_result = calculate_rock_opacity(rock_path_m, density_g_cm3=rock_density) if volcano_enabled else None
 
-    all_z = [b.center[2] for b in boxes]
+    all_z = [float(b.center[2]) for b in boxes]
     detector_depth_cm = float(max(all_z) - min(all_z)) if all_z else 60.0
+    split_z_cm = 0.5 * (max(all_z) + min(all_z)) if all_z else 0.0
     tof_filter_enabled = bool(volcano_cfg.get("tof_filter", True)) if volcano_enabled else False
     fast_output_ps = float(volcano_cfg.get("fast_output_ps", 300.0))
     tof_filter = TimeOfFlightFilter(distance_layers_cm=max(detector_depth_cm, 10.0), sigma_timing_ps=fast_output_ps)
@@ -170,12 +176,15 @@ def simulate(
     n_rejected_by_ml = 0
     n_absorbed_in_volcano = 0
     n_rejected_by_tof = 0
-    sorted_boxes = sorted(boxes, key=lambda b: -b.center[2])
+    boxes_down = sorted(boxes, key=lambda b: -float(b.center[2]))
+    boxes_up = sorted(boxes, key=lambda b: float(b.center[2]))
+    plates_down = sorted(lead_shield.plates, key=lambda p: -p.z_cm)
+    plates_up = sorted(lead_shield.plates, key=lambda p: p.z_cm)
 
     iterator = tqdm(range(n_events), desc="Simulando", unit="evt", disable=not show_progress)
 
     for event_id in iterator:
-        origin = np.array(
+        ray_origin = np.array(
             [
                 muons["x_cm"][event_id],
                 muons["y_cm"][event_id],
@@ -183,7 +192,7 @@ def simulate(
             ],
             dtype=float,
         )
-        direction = np.array(
+        ray_dir = np.array(
             [
                 muons["dx"][event_id],
                 muons["dy"][event_id],
@@ -191,9 +200,20 @@ def simulate(
             ],
             dtype=float,
         )
+        dir_norm = float(np.linalg.norm(ray_dir))
+        if dir_norm > 0:
+            ray_dir = ray_dir / dir_norm
+
+        going_down = float(ray_dir[2]) <= 0.0
+        ordered_boxes = boxes_down if going_down else boxes_up
+        ordered_plates = plates_down if going_down else plates_up
+        next_plate_idx = 0
 
         remaining_mev = float(muons["energy_gev"][event_id]) * 1000.0
         absorbed_in_volcano = False
+        event_rock_path_m = rock_path_m if volcano_enabled else 0.0
+        event_rock_opacity_mwe = opacity_result.opacity_mwe if opacity_result else 0.0
+
         if volcano_enabled and opacity_result is not None:
             if float(muons["energy_gev"][event_id]) < opacity_result.min_energy_gev:
                 absorbed_in_volcano = True
@@ -209,29 +229,38 @@ def simulate(
         event_hits: list[Hit] = []
 
         stopped_in_lead = False
-        crossed_lead = False
+        elapsed_flight_ns = 0.0
 
-        for box in sorted_boxes:
+        for box in ordered_boxes:
             if remaining_mev <= 0.0:
                 break
 
-            # Si el muón desciende y cruza la cota Z de la placa de plomo
-            if lead_shield.enabled and not crossed_lead and box.center[2] < lead_shield.z_cm:
-                remaining_mev, direction, stopped_in_lead = lead_shield.interact_muon(
-                    remaining_mev, direction, rng
+            # Avanzar exactamente hasta cada placa de plomo ubicada antes de este elemento
+            while lead_shield.enabled and next_plate_idx < len(ordered_plates):
+                plate = ordered_plates[next_plate_idx]
+                box_z = float(box.center[2])
+                crossed = (box_z < plate.z_cm) if going_down else (box_z > plate.z_cm)
+                if not crossed:
+                    break
+                ray_origin, dt_ns = _advance_to_plate(ray_origin, ray_dir, plate, c_cm_ns)
+                elapsed_flight_ns += dt_ns
+                remaining_mev, ray_dir, stopped_in_lead = lead_shield.interact_plate(
+                    plate, remaining_mev, ray_dir, rng
                 )
-                crossed_lead = True
+                next_plate_idx += 1
                 if stopped_in_lead:
                     remaining_mev = 0.0
                     n_stopped_in_lead += 1
                     break
 
-            intersection = ray_box_intersection(origin, direction, box)
+            if stopped_in_lead or remaining_mev <= 0.0:
+                break
+
+            intersection = ray_element_path(ray_origin, ray_dir, box)
             if intersection is None:
                 continue
 
-            t_enter, t_exit = intersection
-            path_cm = t_exit - t_enter
+            t_enter, t_exit, path_cm = intersection
             if path_cm <= 1e-9:
                 continue
 
@@ -247,7 +276,7 @@ def simulate(
             n_hits_event += 1
             box_edep_values.append(edep_mev)
 
-            hit_point = origin + direction * (0.5 * (t_enter + t_exit))
+            hit_point = ray_origin + ray_dir * (0.5 * (t_enter + t_exit))
             n_photons = photons_produced(edep_mev, material, rng)
 
             efficiencies = [
@@ -257,7 +286,6 @@ def simulate(
             collected = collect_photons(n_photons, efficiencies, rng)
 
             if len(box.sipm_positions) == 0:
-                # Sin SiPM: guardamos el depósito de energía, pero sin señal.
                 hit_item = Hit(
                     event_id=event_id,
                     box_id=box.id,
@@ -288,7 +316,7 @@ def simulate(
             ):
                 result = detect(int(n_collected), sipm_config, rng)
                 distance_cm = float(np.linalg.norm(hit_point - sipm_position))
-                flight_time_ns = float(np.linalg.norm(hit_point - origin)) / c_cm_ns
+                flight_time_ns = elapsed_flight_ns + float(np.linalg.norm(hit_point - ray_origin)) / c_cm_ns
                 time_jitter = (fast_output_ps * 1e-3) if (volcano_enabled and tof_filter_enabled) else sigma_time_ns
                 time_ns = (
                     flight_time_ns
@@ -327,7 +355,7 @@ def simulate(
                     layer_nfired[box.layer_index] = int(result["n_fired"])
                     layer_times[box.layer_index] = time_ns
 
-        # Ruido accidental en canales no impactados por el muón durante la ventana de coincidencia
+        # Ruido accidental en canales no impactados durante la ventana de coincidencia
         if sipm_config.get("noise_enabled", True) and sipm_config.get("simulate_unhit_noise", True):
             hit_box_ids = {h.box_id for h in event_hits}
             trig_win_ns = float(trigger_config.get("window_ns", 20.0))
@@ -367,7 +395,7 @@ def simulate(
                             layer_nfired[box.layer_index] = int(res_dark["n_fired"])
                             layer_times[box.layer_index] = t_dark
 
-        # Radiación ambiental natural (gammas volcánicos Compton en el detector)
+        # Radiación ambiental natural (gammas volcánicos Compton con atenuación por z)
         if env_config.get("enabled", False):
             trig_win_ns = float(trigger_config.get("window_ns", 20.0))
             gamma_impacts = generate_environmental_noise(
@@ -375,7 +403,7 @@ def simulate(
                 window_ns=trig_win_ns,
                 config=env_config,
                 rng=rng,
-                lead_shield_attenuation=lead_attenuation,
+                lead_shield_attenuation=lead_shield,
             )
             for g in gamma_impacts:
                 g_box = g["box"]
@@ -425,13 +453,16 @@ def simulate(
         crosses_all_layers = bool(np.all(layer_paths > 0.0))
         triggered = evaluate_trigger(layer_nfired, layer_times, trigger_config)
 
-        # Evaluación de Tiempo de Vuelo (ToF) y discriminación de dirección
         tof_direction = "FORWARD"
         delta_t_tof = float("nan")
         if layer_times[0] < np.inf and layer_times[n_layers - 1] < np.inf:
             delta_t_tof = float(layer_times[n_layers - 1] - layer_times[0])
             tof_dir = tof_filter.classify_direction(layer_times[0], layer_times[n_layers - 1])
-            tof_direction = "FORWARD" if tof_dir == "FORWARD_VOLCANO" else ("BACKWARD" if tof_dir == "BACKWARD_SKY" else "AMBIGUOUS")
+            tof_direction = (
+                "FORWARD"
+                if tof_dir == "FORWARD_VOLCANO"
+                else ("BACKWARD" if tof_dir == "BACKWARD_SKY" else "AMBIGUOUS")
+            )
             if volcano_enabled and tof_filter_enabled and tof_dir == "BACKWARD_SKY":
                 if triggered:
                     triggered = False
@@ -481,10 +512,22 @@ def simulate(
             tof_direction=tof_direction,
             delta_t_tof_ns=delta_t_tof,
             absorbed_in_volcano=absorbed_in_volcano,
+            rock_path_m=event_rock_path_m,
+            rock_opacity_mwe=event_rock_opacity_mwe,
         )
 
-        # Clasificación con modelo de Deep Learning para supresión de fondo
-        ml_passed, ml_prob = ml_filter.evaluate_event(event_item, event_hits, track)
+        try:
+            ml_passed, ml_prob = ml_filter.evaluate_event(
+                event_item,
+                event_hits,
+                track,
+                boxes_by_id=boxes_by_id,
+                expected_tof_ns=tof_filter.expected_tof_ns,
+                sigma_tof_ns=tof_filter.sigma_tof_ns,
+                split_z_cm=split_z_cm,
+            )
+        except TypeError:
+            ml_passed, ml_prob = ml_filter.evaluate_event(event_item, event_hits, track)
         event_item.ml_passed = ml_passed
         event_item.ml_muon_prob = ml_prob
 
@@ -502,9 +545,7 @@ def simulate(
     overall_eff = float(n_triggered / n_events) if n_events > 0 else None
     overall_eff_err = _binomial_uncertainty(n_triggered, n_events)
 
-    trigger_eff = (
-        float(n_trigger_cross / n_cross_all) if n_cross_all > 0 else None
-    )
+    trigger_eff = float(n_trigger_cross / n_cross_all) if n_cross_all > 0 else None
     trigger_eff_err = _binomial_uncertainty(n_trigger_cross, n_cross_all)
 
     source_kind = str(config["source"]["kind"]).lower()
@@ -520,7 +561,7 @@ def simulate(
         else None
     )
 
-    total_volume_cm3 = float(sum(np.prod(box.size) for box in boxes))
+    total_volume_cm3 = float(sum(element_volume_cm3(box) for box in boxes))
     n_sipm = int(sum(len(box.sipm_positions) for box in boxes))
 
     hit_n_pe = [float(hit.n_pe) for hit in hits]
@@ -530,6 +571,7 @@ def simulate(
 
     summary: dict[str, Any] = {
         "version": __version__,
+        "geometry_kind": geometry_kind,
         "n_events": int(n_events),
         "n_boxes": len(boxes),
         "n_sipm": n_sipm,
@@ -545,6 +587,7 @@ def simulate(
         "n_absorbed_in_volcano": int(n_absorbed_in_volcano),
         "n_rejected_by_tof": int(n_rejected_by_tof),
         "volcano_mode_enabled": bool(volcano_enabled),
+        "volcano_model_type": volcano_model_type if volcano_enabled else "none",
         "volcano_rock_path_m": float(rock_path_m) if volcano_enabled else 0.0,
         "volcano_e_min_gev": float(opacity_result.min_energy_gev) if opacity_result else 0.0,
         "tof_filter_enabled": bool(tof_filter_enabled),
@@ -552,7 +595,9 @@ def simulate(
         "tof_rejection_factor": float(tof_filter.backward_rejection_factor()) if volcano_enabled else 0.0,
         "lead_shield_enabled": bool(lead_shield.enabled),
         "lead_thickness_cm": float(lead_shield.thickness_cm) if lead_shield.enabled else 0.0,
+        "lead_n_plates": int(lead_shield.n_plates),
         "ml_filter_enabled": bool(ml_filter.enabled),
+        "ml_model_loaded": str(getattr(ml_filter, "loaded_model_kind", "legacy")),
         "environmental_background_enabled": bool(env_config.get("enabled", False)),
         "volcanic_environment": str(env_config.get("environment", "cotopaxi")),
         "tracking_efficiency": (
@@ -574,6 +619,7 @@ def simulate(
         "mean_total_edep_mev": _mean_or_none(event_total_edep),
         "seed": seed,
         "source_kind": source_kind,
+        "flux_model": str(config["source"].get("flux_model", "cos_power")).lower(),
         "material": material.name,
         "layers": [
             {

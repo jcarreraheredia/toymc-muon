@@ -106,9 +106,14 @@ def generate_environmental_noise(
     window_ns: float,
     config: dict[str, Any],
     rng: np.random.Generator,
-    lead_shield_attenuation: float = 1.0,
+    lead_shield_attenuation: Any = 1.0,
 ) -> list[dict[str, Any]]:
     """Genera impactos accidentales por radiación ambiental natural durante la ventana temporal.
+
+    `lead_shield_attenuation` puede ser:
+    - un float (atenuación constante para capas inferiores `layer_index >= 2`, retrocompatible), o
+    - un objeto `LeadShield` con método `gamma_transmission_for_z(z_cm)`, o
+    - un callable `(z_cm: float) -> float`.
 
     Devuelve una lista de diccionarios con la información de los centelladores impactados por gammas:
     [{"box": box, "edep_mev": float, "time_ns": float}]
@@ -124,18 +129,22 @@ def generate_environmental_noise(
     p_int_per_cm = float(config.get("interaction_prob_per_cm", 0.06))
     time_s = window_ns * 1e-9
 
+    has_z_fn = hasattr(lead_shield_attenuation, "gamma_transmission_for_z")
+    is_callable = callable(lead_shield_attenuation)
+
     hits_gamma: list[dict[str, Any]] = []
 
     for box in boxes:
-        # Área expuesta de la barra (longitud * ancho en cm^2)
-        # size = [length, width, thickness] o similar
         area_cm2 = float(box.size[0] * box.size[1])
         thickness_cm = float(box.size[2])
 
-        # Atenuación si hay placa de plomo protectora
-        # Las capas inferiores o protegidas reciben flujo atenuado
         layer_idx = int(box.layer_index)
-        attenuation = lead_shield_attenuation if layer_idx >= 2 else 1.0
+        if has_z_fn:
+            attenuation = float(lead_shield_attenuation.gamma_transmission_for_z(float(box.center[2])))
+        elif is_callable:
+            attenuation = float(lead_shield_attenuation(float(box.center[2])))
+        else:
+            attenuation = float(lead_shield_attenuation) if layer_idx >= 2 else 1.0
 
         # Tasa esperada de interacciones gamma en esta barra durante la ventana
         gamma_rate_hz = env.gamma_flux_cm2_s * area_cm2 * (p_int_per_cm * thickness_cm) * attenuation

@@ -1,17 +1,12 @@
-"""Reconstrucción de trazas de muones a partir de hits en el detector.
+"""Reconstrucción de trazas 3D por mínimos cuadrados con soporte para 6 geometrías.
 
-Para detectores con planos cruzados X-Y o tiles:
-- Capas con barras orientadas a lo largo de X miden la coordenada Y.
-- Capas con barras orientadas a lo largo de Y miden la coordenada X.
-- Tiles miden simultáneamente (X, Y).
+- Elementos lineales a lo largo de X (`bars`, `triangular_bars`, `tubes` con axis='x') miden Y.
+- Elementos lineales a lo largo de Y (`bars`, `triangular_bars`, `tubes` con axis='y') miden X.
+- Elementos 2D (`tiles`, `pyramids`, `hexagons`, `tubes` con axis='z') miden (X, Y).
 
-Con los puntos medidos (z, x) y (z, y) en las capas que registraron señal,
-se realiza un ajuste por mínimos cuadrados (straight-line fit) para obtener:
-x(z) = x0 + mx * z
-y(z) = y0 + my * z
-
-A partir de las pendientes (mx, my), se reconstruye la dirección tridimensional,
-el ángulo cenital theta_reco y el ángulo azimutal phi_reco.
+Cuando múltiples elementos de la misma capa se activan (por ejemplo en barras
+triangulares intercaladas o tubos adyacentes), se calcula el centroide ponderado
+por la señal (`n_fired`, con respaldo en `edep_mev`).
 """
 
 from __future__ import annotations
@@ -38,82 +33,104 @@ class Track:
 
 
 def _fit_line(z_coords: np.ndarray, pos_coords: np.ndarray) -> tuple[float, float, float]:
-    """Ajuste de recta por mínimos cuadrados: pos(z) = intercept + slope * z.
-
-    Devuelve (intercept, slope, chi2).
-    """
+    """Ajuste de recta por mínimos cuadrados: pos(z) = intercept + slope * z."""
     if len(z_coords) < 2:
         return 0.0, 0.0, float("inf")
-
-    # Si hay 2 puntos exactos o más
     A = np.vstack([np.ones_like(z_coords), z_coords]).T
-    # Solución de mínimos cuadrados
-    (intercept, slope), residuals, rank, s = np.linalg.lstsq(A, pos_coords, rcond=None)
+    (intercept, slope), residuals, _, _ = np.linalg.lstsq(A, pos_coords, rcond=None)
     chi2 = float(residuals[0]) if len(residuals) > 0 else 0.0
     return float(intercept), float(slope), chi2
+
+
+def _measured_axes(box: Any) -> tuple[bool, bool]:
+    """Indica qué coordenadas (mide_x, mide_y) proporciona un elemento centellador."""
+    shape = str(getattr(box, "shape", "box")).lower()
+    params = getattr(box, "params", {}) or {}
+    axis = str(params.get("axis", "")).lower()
+
+    if shape in ("triangular_bar", "tube"):
+        if axis == "x":
+            return False, True
+        if axis == "y":
+            return True, False
+        return True, True  # tubos verticales z
+    if shape in ("pyramid", "hexagon"):
+        return True, True
+
+    # Forma 'box': respetar axis explícito si existe, o inferir por relación de aspecto
+    if axis == "x":
+        return False, True
+    if axis == "y":
+        return True, False
+    size = box.size
+    ratio = float(size[0]) / float(size[1]) if float(size[1]) > 0 else 1.0
+    if ratio > 2.0:
+        return False, True
+    if ratio < 0.5:
+        return True, False
+    return True, True
 
 
 def reconstruct_track(
     event_hits: list[Any],
     boxes_by_id: dict[int, Any],
 ) -> Track | None:
-    """Reconstruye la trayectoria 3D a partir de los hits con señal (n_fired > 0)."""
+    """Reconstruye la trayectoria 3D a partir de los hits con señal (`n_fired > 0`)."""
 
-    # Agrupamos por caja para no duplicar si una barra tiene 2 SiPMs
-    seen_boxes: set[int] = set()
-    hit_boxes: list[Any] = []
+    # Agregar señal por elemento (box_id) para no duplicar barras con dos SiPMs
+    box_weights: dict[int, float] = {}
     for hit in event_hits:
-        if hit.n_fired > 0 and hit.box_id not in seen_boxes:
-            seen_boxes.add(hit.box_id)
-            if hit.box_id in boxes_by_id:
-                hit_boxes.append(boxes_by_id[hit.box_id])
+        nf = float(getattr(hit, "n_fired", 0.0))
+        if nf <= 0.0:
+            continue
+        bid = int(hit.box_id)
+        if bid not in boxes_by_id:
+            continue
+        box_weights[bid] = box_weights.get(bid, 0.0) + nf
 
-    if len(hit_boxes) < 2:
+    if len(box_weights) < 2:
         return None
 
-    zx: list[float] = []
-    x_coords: list[float] = []
-    zy: list[float] = []
-    y_coords: list[float] = []
+    # Acumular centroides ponderados por capa en X y en Y
+    layer_x: dict[int, list[tuple[float, float, float]]] = {}
+    layer_y: dict[int, list[tuple[float, float, float]]] = {}
 
-    for box in hit_boxes:
-        size = box.size
-        center = box.center
-        # Si size[0] > size[1], la longitud es a lo largo de X -> mide Y con precisión
-        # Si size[1] > size[0], la longitud es a lo largo de Y -> mide X con precisión
-        # Si son similares (tiles), mide ambos
-        ratio = size[0] / size[1] if size[1] > 0 else 1.0
+    for bid, weight in box_weights.items():
+        box = boxes_by_id[bid]
+        li = int(box.layer_index)
+        w = max(weight, 1e-6)
+        m_x, m_y = _measured_axes(box)
+        if m_x:
+            layer_x.setdefault(li, []).append((float(box.center[0]), float(box.center[2]), w))
+        if m_y:
+            layer_y.setdefault(li, []).append((float(box.center[1]), float(box.center[2]), w))
 
-        if ratio > 2.0:
-            # Barra a lo largo de X -> mide Y
-            zy.append(float(center[2]))
-            y_coords.append(float(center[1]))
-        elif ratio < 0.5:
-            # Barra a lo largo de Y -> mide X
-            zx.append(float(center[2]))
-            x_coords.append(float(center[0]))
-        else:
-            # Tile: mide tanto X como Y
-            zx.append(float(center[2]))
-            x_coords.append(float(center[0]))
-            zy.append(float(center[2]))
-            y_coords.append(float(center[1]))
-
-    # Necesitamos al menos 2 capas diferentes para X y 2 para Y
-    if len(set(zx)) < 2 or len(set(zy)) < 2:
+    if len(layer_x) < 2 or len(layer_y) < 2:
         return None
+
+    zx, x_coords = [], []
+    for li in sorted(layer_x):
+        pts = layer_x[li]
+        ws = np.array([p[2] for p in pts], dtype=float)
+        xs = np.array([p[0] for p in pts], dtype=float)
+        zs = np.array([p[1] for p in pts], dtype=float)
+        x_coords.append(float(np.sum(xs * ws) / np.sum(ws)))
+        zx.append(float(np.sum(zs * ws) / np.sum(ws)))
+
+    zy, y_coords = [], []
+    for li in sorted(layer_y):
+        pts = layer_y[li]
+        ws = np.array([p[2] for p in pts], dtype=float)
+        ys = np.array([p[0] for p in pts], dtype=float)
+        zs = np.array([p[1] for p in pts], dtype=float)
+        y_coords.append(float(np.sum(ys * ws) / np.sum(ws)))
+        zy.append(float(np.sum(zs * ws) / np.sum(ws)))
 
     x0, mx, chi2_x = _fit_line(np.array(zx), np.array(x_coords))
     y0, my, chi2_y = _fit_line(np.array(zy), np.array(y_coords))
 
-    # Vector director del muón que se propaga hacia abajo (-z)
-    # dx/dz = mx, dy/dz = my -> vector v = (mx, my, 1) en dirección z creciente,
-    # o (-mx, -my, -1) en dirección descendente del muón cósmico.
     tan_theta = np.sqrt(mx**2 + my**2)
-    theta_rad = float(np.arctan(tan_theta))
-    theta_deg = float(np.degrees(theta_rad))
-
-    # Azimut: dz < 0, dx = mx * dz = -mx * |dz|, dy = my * dz = -my * |dz|
+    theta_deg = float(np.degrees(np.arctan(tan_theta)))
     phi_rad = float(np.arctan2(-my, -mx))
     phi_deg = float(np.degrees(phi_rad)) % 360.0
 

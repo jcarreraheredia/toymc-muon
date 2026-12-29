@@ -1,8 +1,8 @@
-"""Carga y validación de la configuración YAML.
+"""Carga y validación de la configuración YAML para muontoy (rama volcano-ml).
 
-La idea es que puedas cambiar la simulación sin tocar el código de física.
-Los valores que no pongas en el YAML se completan con los valores por
-defecto de este archivo.
+Combina el soporte completo para las 6 geometrías de centelladores con los módulos
+avanzados de flujo cósmico continuo (Guan 2015), volcán 3D heterogéneo, blindaje
+multi-placa de plomo, fondo ambiental volcánico y filtrado con PyTorch ML.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ from typing import Any
 
 import yaml
 
+VALID_LAYER_KINDS = {"bars", "tiles", "triangular_bars", "tubes", "pyramids", "hexagons"}
+VALID_FLUX_MODELS = {"cos_power", "guan2015"}
+VALID_VOLCANO_MODEL_TYPES = {"scalar", "parametric_3d", "dem", "voxel_3d", "mesh_3d"}
 
 DEFAULTS: dict[str, Any] = {
     "run": {
@@ -22,8 +25,13 @@ DEFAULTS: dict[str, Any] = {
     },
     "source": {
         "kind": "cosmic",
+        "flux_model": "cos_power",
         "flux_vertical": 70.0,
         "cos_power": 2.0,
+        "zenith_min_deg": 0.0,
+        "zenith_max_deg": 89.5,
+        "azimuth_min_deg": 0.0,
+        "azimuth_max_deg": 360.0,
         "energy_model": "power_law",
         "e_min_gev": 1.0,
         "e_max_gev": 100.0,
@@ -74,15 +82,28 @@ DEFAULTS: dict[str, Any] = {
         "enabled": False,
         "thickness_cm": 2.0,
         "z_cm": 15.0,
+        "plates": [],
     },
     "ml_filter": {
         "enabled": False,
         "threshold": 0.50,
         "model_type": "deep_learning",
+        "model_path": None,
+        "device": "auto",
     },
     "volcano_mode": {
         "enabled": False,
         "target": "cotopaxi",
+        "model_type": "scalar",
+        "model_path": None,
+        "detector_position_m": [-3200.0, 0.0, 0.0],
+        "conduit_radius_m": 220.0,
+        "conduit_density_g_cm3": 1.6,
+        "basement_height_m": 600.0,
+        "basement_density_g_cm3": 2.85,
+        "edifice_density_g_cm3": 2.50,
+        "stochastic_rock_loss": True,
+        "backward_sky_fraction": 0.0,
         "tilt_deg": 10.0,
         "rock_path_m": 800.0,
         "rock_density_g_cm3": 2.65,
@@ -151,6 +172,12 @@ def validate_config(config: dict[str, Any]) -> None:
     if source_kind not in {"cosmic", "beam"}:
         raise ValueError("source.kind debe ser 'cosmic' o 'beam'.")
 
+    flux_model = str(source.get("flux_model", "cos_power")).lower()
+    if flux_model not in VALID_FLUX_MODELS:
+        raise ValueError(
+            f"source.flux_model debe ser uno de {sorted(VALID_FLUX_MODELS)}; recibí {flux_model!r}."
+        )
+
     if source_kind == "cosmic":
         if float(source["cos_power"]) < 0:
             raise ValueError("source.cos_power no puede ser negativo.")
@@ -161,6 +188,14 @@ def validate_config(config: dict[str, Any]) -> None:
         _positive(area[1], "source.area_cm[1]")
         if float(source["distance_cm"]) < 0:
             raise ValueError("source.distance_cm no puede ser negativo.")
+        zmin = _between(source.get("zenith_min_deg", 0.0), "source.zenith_min_deg", 0.0, 90.0)
+        zmax = _between(source.get("zenith_max_deg", 89.5), "source.zenith_max_deg", 0.0, 90.0)
+        if zmin >= zmax:
+            raise ValueError("source.zenith_min_deg debe ser menor que source.zenith_max_deg.")
+        amin = _between(source.get("azimuth_min_deg", 0.0), "source.azimuth_min_deg", -360.0, 360.0)
+        amax = _between(source.get("azimuth_max_deg", 360.0), "source.azimuth_max_deg", -360.0, 720.0)
+        if amin >= amax:
+            raise ValueError("source.azimuth_min_deg debe ser menor que source.azimuth_max_deg.")
 
     energy_model = str(source["energy_model"]).lower()
     if energy_model not in {"power_law", "fixed", "gaussian"}:
@@ -194,12 +229,14 @@ def validate_config(config: dict[str, Any]) -> None:
         names.add(name)
 
         kind = str(layer.get("kind", "bars")).lower()
-        if kind not in {"bars", "tiles"}:
-            raise ValueError(f"detector.layers[{index}].kind debe ser 'bars' o 'tiles'.")
+        if kind not in VALID_LAYER_KINDS:
+            valid = ", ".join(sorted(VALID_LAYER_KINDS))
+            raise ValueError(f"detector.layers[{index}].kind debe ser uno de: {valid}.")
 
         if "z_cm" not in layer:
             raise ValueError(f"detector.layers[{index}] necesita z_cm.")
-        _positive(layer.get("thickness_cm", 0), f"detector.layers[{index}].thickness_cm")
+        if kind not in {"tubes", "pyramids"}:
+            _positive(layer.get("thickness_cm", 0), f"detector.layers[{index}].thickness_cm")
 
         if kind == "bars":
             axis = str(layer.get("axis", "x")).lower()
@@ -216,7 +253,8 @@ def validate_config(config: dict[str, Any]) -> None:
                     f"detector.layers[{index}].sipm_ends debe ser "
                     "'both', 'positive', 'negative' o 'none'."
                 )
-        else:
+
+        elif kind == "tiles":
             grid = layer.get("grid", [0, 0])
             if len(grid) != 2 or int(grid[0]) <= 0 or int(grid[1]) <= 0:
                 raise ValueError(f"detector.layers[{index}].grid debe ser [nx, ny] con enteros positivos.")
@@ -235,6 +273,67 @@ def validate_config(config: dict[str, Any]) -> None:
                 raise ValueError(
                     f"detector.layers[{index}].sipm debe ser 'face', 'corner' o 'none'."
                 )
+
+        elif kind == "triangular_bars":
+            axis = str(layer.get("axis", "x")).lower()
+            if axis not in {"x", "y"}:
+                raise ValueError(f"detector.layers[{index}].axis debe ser 'x' o 'y'.")
+            if int(layer.get("count", 0)) <= 0:
+                raise ValueError(f"detector.layers[{index}].count debe ser positivo.")
+            _positive(layer.get("width_cm", 0), f"detector.layers[{index}].width_cm")
+            _positive(layer.get("length_cm", 0), f"detector.layers[{index}].length_cm")
+            if "pitch_cm" in layer:
+                _positive(layer["pitch_cm"], f"detector.layers[{index}].pitch_cm")
+            sipm_ends = str(layer.get("sipm_ends", "both")).lower()
+            if sipm_ends not in {"both", "positive", "negative", "none"}:
+                raise ValueError(f"detector.layers[{index}].sipm_ends inválido: {sipm_ends!r}.")
+
+        elif kind == "tubes":
+            axis = str(layer.get("axis", "x")).lower()
+            if axis not in {"x", "y", "z"}:
+                raise ValueError(f"detector.layers[{index}].axis en tubes debe ser 'x', 'y' o 'z'.")
+            r_out = _positive(layer.get("radius_cm", 0), f"detector.layers[{index}].radius_cm")
+            r_in = float(layer.get("inner_radius_cm", 0.0))
+            if r_in < 0 or r_in >= r_out:
+                raise ValueError(f"detector.layers[{index}].inner_radius_cm debe cumplir 0 <= r_in < radius_cm.")
+            _positive(layer.get("length_cm", layer.get("thickness_cm", 0)), f"detector.layers[{index}].length_cm")
+            if axis in ("x", "y"):
+                if int(layer.get("count", 0)) <= 0:
+                    raise ValueError(f"detector.layers[{index}].count debe ser positivo.")
+                if "pitch_cm" in layer:
+                    _positive(layer["pitch_cm"], f"detector.layers[{index}].pitch_cm")
+            else:
+                grid = layer.get("grid", [3, 3])
+                if len(grid) != 2 or int(grid[0]) <= 0 or int(grid[1]) <= 0:
+                    raise ValueError(f"detector.layers[{index}].grid debe ser [nx, ny] con enteros positivos.")
+            sipm_ends = str(layer.get("sipm_ends", "both")).lower()
+            if sipm_ends not in {"both", "positive", "negative", "none"}:
+                raise ValueError(f"detector.layers[{index}].sipm_ends inválido: {sipm_ends!r}.")
+
+        elif kind == "pyramids":
+            grid = layer.get("grid", [0, 0])
+            if len(grid) != 2 or int(grid[0]) <= 0 or int(grid[1]) <= 0:
+                raise ValueError(f"detector.layers[{index}].grid debe ser [nx, ny] con enteros positivos.")
+            base_cm = _positive(layer.get("base_cm", 0), f"detector.layers[{index}].base_cm")
+            top_cm = float(layer.get("top_cm", 0.0))
+            if top_cm < 0 or top_cm >= base_cm:
+                raise ValueError(f"detector.layers[{index}].top_cm debe cumplir 0 <= top_cm < base_cm.")
+            _positive(layer.get("thickness_cm", layer.get("height_cm", 0)), f"detector.layers[{index}].thickness_cm")
+            sipm = str(layer.get("sipm", "base")).lower()
+            if sipm not in {"base", "apex", "none"}:
+                raise ValueError(f"detector.layers[{index}].sipm en pyramids debe ser 'base', 'apex' o 'none'.")
+
+        elif kind == "hexagons":
+            grid = layer.get("grid", [0, 0])
+            if len(grid) != 2 or int(grid[0]) <= 0 or int(grid[1]) <= 0:
+                raise ValueError(f"detector.layers[{index}].grid debe ser [nx, ny] con enteros positivos.")
+            _positive(layer.get("radius_cm", 0), f"detector.layers[{index}].radius_cm")
+            _positive(layer.get("thickness_cm", 0), f"detector.layers[{index}].thickness_cm")
+            if float(layer.get("gap_cm", 0.0)) < 0:
+                raise ValueError(f"detector.layers[{index}].gap_cm no puede ser negativo.")
+            sipm = str(layer.get("sipm", "face")).lower()
+            if sipm not in {"face", "corner", "none"}:
+                raise ValueError(f"detector.layers[{index}].sipm inválido: {sipm!r}.")
 
     trigger = config["trigger"]
     min_layers = int(trigger["min_layers"])
@@ -281,6 +380,14 @@ def validate_config(config: dict[str, Any]) -> None:
         ls = config["lead_shield"]
         if float(ls.get("thickness_cm", 0.0)) < 0:
             raise ValueError("lead_shield.thickness_cm no puede ser negativo.")
+        plates = ls.get("plates") or []
+        if not isinstance(plates, list):
+            raise ValueError("lead_shield.plates debe ser una lista de dicts {'z_cm', 'thickness_cm'}.")
+        for idx, p in enumerate(plates):
+            if not isinstance(p, dict) or "z_cm" not in p:
+                raise ValueError(f"lead_shield.plates[{idx}] debe definir 'z_cm'.")
+            if float(p.get("thickness_cm", 0.0)) < 0:
+                raise ValueError(f"lead_shield.plates[{idx}].thickness_cm no puede ser negativo.")
 
     if "ml_filter" in config:
         ml = config["ml_filter"]
@@ -293,6 +400,12 @@ def validate_config(config: dict[str, Any]) -> None:
             raise ValueError("volcano_mode.tilt_deg debe estar entre 0° y 90°.")
         if float(vm.get("fast_output_ps", 0.0)) <= 0:
             raise ValueError("volcano_mode.fast_output_ps debe ser positivo.")
+        model_type = str(vm.get("model_type", "scalar")).lower()
+        if model_type not in VALID_VOLCANO_MODEL_TYPES:
+            raise ValueError(
+                f"volcano_mode.model_type debe ser uno de {sorted(VALID_VOLCANO_MODEL_TYPES)}; recibí {model_type!r}."
+            )
+        _between(vm.get("backward_sky_fraction", 0.0), "volcano_mode.backward_sky_fraction", 0.0, 1.0)
 
 
 def resolve_output_dir(config: dict[str, Any], override: str | None = None) -> Path:
