@@ -36,6 +36,7 @@ import yaml
 from muontoy.background import ENVIRONMENTS
 from muontoy.geometry import build_detector
 from muontoy.output import save_run
+from muontoy.robustness import evaluate_model_under_domain_shift
 from muontoy.scan import run_scan
 from muontoy.simulate import simulate
 from muontoy.sipm import effective_dcr_hz
@@ -70,6 +71,7 @@ from muontoy.ui_plots import (
     make_ml_architecture_animation_figure,
     make_ml_feature_importance_figure,
     make_ml_per_geometry_figure,
+    make_ml_robustness_figure,
     make_ml_roc_figure,
     make_ml_score_distribution_figure,
     make_ml_subtype_rejection_figure,
@@ -1499,7 +1501,7 @@ def _render_ml_eval_panel() -> None:
         )
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
-    t_arch, t_geo, t_roc, t_sub, t_imp, t_score = st.tabs(
+    t_arch, t_geo, t_roc, t_sub, t_imp, t_score, t_rob = st.tabs(
         [
             "Arquitectura (Animada)",
             "Por Geometría y Validación",
@@ -1507,6 +1509,7 @@ def _render_ml_eval_panel() -> None:
             "Rechazo por subtipo",
             "Importancia de variables",
             "Distribución P(muón)",
+            "Robustez en Campo",
         ]
     )
     with t_arch:
@@ -1571,6 +1574,71 @@ def _render_ml_eval_panel() -> None:
         st.plotly_chart(make_ml_feature_importance_figure(report), width="stretch")
     with t_score:
         st.plotly_chart(make_ml_score_distribution_figure(report), width="stretch")
+    with t_rob:
+        rob_path = PROJECT_ROOT / "models" / "ml_robustness_report.json"
+        if rob_path.exists():
+            rob_rep = json.loads(rob_path.read_text(encoding="utf-8"))
+            rs = rob_rep.get("robustness_summary", {})
+            rk1, rk2, rk3, rk4 = st.columns(4)
+            rk1.metric("AUC nominal", f"{rs.get('nominal_auc', 0.0):.4f}", f"F1: {rs.get('nominal_f1', 0.0):.3f}")
+            rk2.metric(
+                "Peor escenario",
+                f"{rs.get('worst_auc', 0.0):.4f}",
+                str(rs.get("worst_scenario_label", "n/a")),
+            )
+            rk3.metric("Caída máx. ΔAUC", f"-{rs.get('max_auc_drop', 0.0):.4f}", f"Media shift: {rs.get('mean_auc_across_shifts', 0.0):.4f}")
+            rk4.metric("Diagnóstico", str(rs.get("status", "n/a")), f"{rob_rep.get('n_events_per_scenario', 0)} evt/esc.")
+            st.plotly_chart(make_ml_robustness_figure(rob_rep), width="stretch")
+            rob_rows = []
+            for s in rob_rep.get("scenarios", []):
+                rob_rows.append(
+                    {
+                        "Escenario": s.get("label"),
+                        "DNN AUC": round(float(s["residual_dnn"]["roc_auc"]), 4),
+                        "ΔAUC": round(float(s.get("delta_auc_vs_nominal", 0.0)), 4),
+                        "DNN F1": round(float(s["residual_dnn"]["f1"]), 4),
+                        "DNN Rech@95% [%]": round(100.0 * float(s["residual_dnn"]["bkg_rej_at_95_eff"]), 2),
+                        "Cortes AUC": round(float(s["classical_cuts"]["roc_auc"]), 4),
+                    }
+                )
+            st.dataframe(pd.DataFrame(rob_rows), hide_index=True, width="stretch")
+        else:
+            st.info(
+                "Aún no existe `models/ml_robustness_report.json`. Ejecuta:\n"
+                "`python -m muontoy robustness --events 800 --seed 123 --out models/ml_robustness_report.json`"
+            )
+
+        with st.expander("Probar condición extrema personalizada (modelo congelado)", expanded=False):
+            sc1, sc2, sc3 = st.columns(3)
+            c_temp = sc1.slider("Temperatura [°C]", -15.0, 25.0, 10.0, 1.0, key="rob_c_temp")
+            c_dcr = sc1.slider("Factor DCR [×]", 1.0, 6.0, 2.0, 0.5, key="rob_c_dcr")
+            c_pde = sc2.slider("Escala PDE", 0.5, 1.1, 0.85, 0.05, key="rob_c_pde")
+            c_tof = sc2.slider("Jitter ToF [ps]", 200.0, 800.0, 450.0, 50.0, key="rob_c_tof")
+            c_env = sc3.selectbox("Entorno", options=list(ENVIRONMENTS.keys()), index=0, key="rob_c_env")
+            if st.button("Evaluar estrés personalizado (300 eventos)", key="rob_c_btn", width="stretch"):
+                with st.spinner("Evaluando modelo PyTorch congelado bajo condición extrema..."):
+                    c_rep = evaluate_model_under_domain_shift(
+                        scenarios=[
+                            {
+                                "key": "custom",
+                                "label": "Condición personalizada",
+                                "temperature_c": c_temp,
+                                "dcr_scale": c_dcr,
+                                "pde_scale": c_pde,
+                                "fast_output_ps": c_tof,
+                                "environment": c_env,
+                            }
+                        ],
+                        n_events_per_scenario=300,
+                        seed=77,
+                    )
+                st.session_state["rob_custom_result"] = c_rep["scenarios"][0]
+            c_res = st.session_state.get("rob_custom_result")
+            if c_res is not None:
+                cm1, cm2, cm3 = st.columns(3)
+                cm1.metric("DNN ROC-AUC", f"{c_res['residual_dnn']['roc_auc']:.4f}", f"Cortes: {c_res['classical_cuts']['roc_auc']:.4f}")
+                cm2.metric("DNN F1", f"{c_res['residual_dnn']['f1']:.4f}")
+                cm3.metric("Rechazo @95%", f"{100.0 * c_res['residual_dnn']['bkg_rej_at_95_eff']:.1f}%")
 
 
 def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:

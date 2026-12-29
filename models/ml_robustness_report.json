@@ -1,0 +1,266 @@
+{
+  "model_path": "models\\muon_dnn_volcano.pt",
+  "device_used": "cuda",
+  "n_events_per_scenario": 800,
+  "signal_fraction": 0.45,
+  "seed": 123,
+  "elapsed_seconds": 34.37,
+  "robustness_summary": {
+    "nominal_auc": 0.9268118686868688,
+    "nominal_f1": 0.817824377457405,
+    "nominal_rej95": 0.6840909090909091,
+    "worst_scenario_key": "gain_drop_35pct",
+    "worst_scenario_label": "Deriva severa PDE -35%",
+    "worst_auc": 0.8750631313131313,
+    "max_auc_drop": 0.05174873737373753,
+    "mean_auc_across_shifts": 0.9202967171717172,
+    "all_above_085": true,
+    "status": "SENSIBLE"
+  },
+  "scenarios": [
+    {
+      "key": "nominal_0c",
+      "label": "Nominal (Cotopaxi 0 °C)",
+      "perturbation": {},
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.9268118686868688,
+        "pr_auc": 0.9067987957339061,
+        "f1": 0.817824377457405,
+        "brier": 0.11452074348926544,
+        "ece": 0.06567243827623315,
+        "bkg_rej_at_95_eff": 0.6840909090909091
+      },
+      "classical_cuts": {
+        "roc_auc": 0.7410574494949494,
+        "f1": 0.5241635687732342,
+        "bkg_rej_at_95_eff": 0.1590909090909091
+      },
+      "delta_auc_vs_nominal": 0.0,
+      "delta_f1_vs_nominal": 0.0,
+      "delta_rej95_vs_nominal": 0.0
+    },
+    {
+      "key": "cold_minus10c",
+      "label": "Frío nocturno (-10 °C)",
+      "perturbation": {
+        "temperature_c": -10.0
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.9266540404040404,
+        "pr_auc": 0.9069653942820328,
+        "f1": 0.8118279569892473,
+        "brier": 0.11743439733982086,
+        "ece": 0.06578743469610344,
+        "bkg_rej_at_95_eff": 0.7295454545454545
+      },
+      "classical_cuts": {
+        "roc_auc": 0.6867140151515152,
+        "f1": 0.4935064935064935,
+        "bkg_rej_at_95_eff": 0.175
+      },
+      "delta_auc_vs_nominal": -0.00015782828282839834,
+      "delta_f1_vs_nominal": -0.005996420468157737,
+      "delta_rej95_vs_nominal": 0.045454545454545414
+    },
+    {
+      "key": "warm_15c",
+      "label": "Caja caliente (+15 °C)",
+      "perturbation": {
+        "temperature_c": 15.0
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.9475252525252524,
+        "pr_auc": 0.9451294158699113,
+        "f1": 0.8398950131233596,
+        "brier": 0.09809669852256775,
+        "ece": 0.061174515876919036,
+        "bkg_rej_at_95_eff": 0.7068181818181818
+      },
+      "classical_cuts": {
+        "roc_auc": 0.6870833333333333,
+        "f1": 0.4731977818853974,
+        "bkg_rej_at_95_eff": 0.15681818181818183
+      },
+      "delta_auc_vs_nominal": 0.020713383838383614,
+      "delta_f1_vs_nominal": 0.022070635665954574,
+      "delta_rej95_vs_nominal": 0.022727272727272707
+    },
+    {
+      "key": "dcr_3x",
+      "label": "Degradación DCR x3",
+      "perturbation": {
+        "dcr_scale": 3.0
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.9472727272727273,
+        "pr_auc": 0.9442804691964527,
+        "f1": 0.8388814913448736,
+        "brier": 0.09900762885808945,
+        "ece": 0.06743258830159903,
+        "bkg_rej_at_95_eff": 0.7
+      },
+      "classical_cuts": {
+        "roc_auc": 0.7448295454545455,
+        "f1": 0.5057034220532319,
+        "bkg_rej_at_95_eff": 0.17727272727272728
+      },
+      "delta_auc_vs_nominal": 0.020460858585858444,
+      "delta_f1_vs_nominal": 0.02105711388746856,
+      "delta_rej95_vs_nominal": 0.015909090909090873
+    },
+    {
+      "key": "dcr_5x",
+      "label": "Degradación DCR x5",
+      "perturbation": {
+        "dcr_scale": 5.0
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.9257386363636364,
+        "pr_auc": 0.9300539835760628,
+        "f1": 0.7909454061251664,
+        "brier": 0.11754400283098221,
+        "ece": 0.10473470216558782,
+        "bkg_rej_at_95_eff": 0.6227272727272727
+      },
+      "classical_cuts": {
+        "roc_auc": 0.7253061868686869,
+        "f1": 0.4849624060150376,
+        "bkg_rej_at_95_eff": 0.20227272727272727
+      },
+      "delta_auc_vs_nominal": -0.0010732323232324203,
+      "delta_f1_vs_nominal": -0.0268789713322386,
+      "delta_rej95_vs_nominal": -0.0613636363636364
+    },
+    {
+      "key": "gain_drop_20pct",
+      "label": "Deriva PDE/óptica -20%",
+      "perturbation": {
+        "pde_scale": 0.8,
+        "coupling_scale": 0.9
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.9116982323232323,
+        "pr_auc": 0.902702242398615,
+        "f1": 0.7800829875518672,
+        "brier": 0.1381756216287613,
+        "ece": 0.10097307461022867,
+        "bkg_rej_at_95_eff": 0.6227272727272727
+      },
+      "classical_cuts": {
+        "roc_auc": 0.7413857323232323,
+        "f1": 0.5447897623400365,
+        "bkg_rej_at_95_eff": 0.14772727272727273
+      },
+      "delta_auc_vs_nominal": -0.015113636363636496,
+      "delta_f1_vs_nominal": -0.03774138990553777,
+      "delta_rej95_vs_nominal": -0.0613636363636364
+    },
+    {
+      "key": "gain_drop_35pct",
+      "label": "Deriva severa PDE -35%",
+      "perturbation": {
+        "pde_scale": 0.65,
+        "coupling_scale": 0.85
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.8750631313131313,
+        "pr_auc": 0.8596432361206701,
+        "f1": 0.7370078740157481,
+        "brier": 0.1783715784549713,
+        "ece": 0.15141075016290417,
+        "bkg_rej_at_95_eff": 0.49772727272727274
+      },
+      "classical_cuts": {
+        "roc_auc": 0.718393308080808,
+        "f1": 0.5138632162661737,
+        "bkg_rej_at_95_eff": 0.125
+      },
+      "delta_auc_vs_nominal": -0.05174873737373753,
+      "delta_f1_vs_nominal": -0.08081650344165692,
+      "delta_rej95_vs_nominal": -0.18636363636363634
+    },
+    {
+      "key": "fumarole_radon",
+      "label": "Fumarola (radón/gamma alto)",
+      "perturbation": {
+        "environment": "fumarole_radon"
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.9384659090909091,
+        "pr_auc": 0.9221795203383546,
+        "f1": 0.8381962864721485,
+        "brier": 0.10289100557565689,
+        "ece": 0.04476355173741468,
+        "bkg_rej_at_95_eff": 0.7659090909090909
+      },
+      "classical_cuts": {
+        "roc_auc": 0.7171275252525253,
+        "f1": 0.5095057034220533,
+        "bkg_rej_at_95_eff": 0.09772727272727273
+      },
+      "delta_auc_vs_nominal": 0.011654040404040278,
+      "delta_f1_vs_nominal": 0.020371909014743506,
+      "delta_rej95_vs_nominal": 0.08181818181818179
+    },
+    {
+      "key": "timing_jitter_600ps",
+      "label": "Degradación ToF (600 ps)",
+      "perturbation": {
+        "fast_output_ps": 600.0
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.9212878787878789,
+        "pr_auc": 0.9029928635572931,
+        "f1": 0.807741935483871,
+        "brier": 0.1220024898648262,
+        "ece": 0.07434995971329043,
+        "bkg_rej_at_95_eff": 0.6886363636363636
+      },
+      "classical_cuts": {
+        "roc_auc": 0.7300094696969697,
+        "f1": 0.5352622061482821,
+        "bkg_rej_at_95_eff": 0.13636363636363635
+      },
+      "delta_auc_vs_nominal": -0.005523989898989945,
+      "delta_f1_vs_nominal": -0.010082441973534029,
+      "delta_rej95_vs_nominal": 0.004545454545454519
+    },
+    {
+      "key": "combined_stress",
+      "label": "Estrés combinado",
+      "perturbation": {
+        "temperature_c": 15.0,
+        "dcr_scale": 3.0,
+        "pde_scale": 0.8,
+        "environment": "fumarole_radon",
+        "fast_output_ps": 450.0
+      },
+      "n_events": 800,
+      "residual_dnn": {
+        "roc_auc": 0.8889646464646465,
+        "pr_auc": 0.8936066968521937,
+        "f1": 0.7496580027359782,
+        "brier": 0.16027484834194183,
+        "ece": 0.1454054467286915,
+        "bkg_rej_at_95_eff": 0.49318181818181817
+      },
+      "classical_cuts": {
+        "roc_auc": 0.7130082070707071,
+        "f1": 0.4924812030075188,
+        "bkg_rej_at_95_eff": 0.19318181818181818
+      },
+      "delta_auc_vs_nominal": -0.037847222222222365,
+      "delta_f1_vs_nominal": -0.06816637472142684,
+      "delta_rej95_vs_nominal": -0.19090909090909092
+    }
+  ]
+}

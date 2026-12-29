@@ -2159,3 +2159,61 @@ def make_tomography_inversion_figure(inv_res: dict[str, Any]) -> go.Figure:
         margin=dict(l=68, r=70, t=72, b=58),
     )
     return fig
+
+
+def make_ml_robustness_figure(rob_report: dict[str, Any]) -> go.Figure:
+    """Gráfica comparativa de 2 filas (ROC-AUC y Rechazo @95%) bajo estrés en campo."""
+    scenarios = rob_report.get("scenarios", [])
+    labels = [str(s.get("label", s.get("key", ""))) for s in scenarios]
+    dnn_auc = [float(s["residual_dnn"]["roc_auc"]) for s in scenarios]
+    cls_auc = [float(s["classical_cuts"]["roc_auc"]) for s in scenarios]
+    dnn_rej = [100.0 * float(s["residual_dnn"]["bkg_rej_at_95_eff"]) for s in scenarios]
+    cls_rej = [100.0 * float(s["classical_cuts"]["bkg_rej_at_95_eff"]) for s in scenarios]
+    nom_auc = float(rob_report.get("robustness_summary", {}).get("nominal_auc", 0.0))
+
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.12,
+        subplot_titles=("ROC-AUC bajo perturbaciones de campo", "Rechazo de fondo @95% eficiencia [%]"),
+    )
+    fig.add_trace(
+        go.Scatter(x=labels, y=dnn_auc, name="PyTorch Residual DNN (congelado)", mode="lines+markers", line=dict(color=ACCENT_BLUE, width=2.5), marker=dict(size=8)),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(x=labels, y=cls_auc, name="Cortes clásicos", mode="lines+markers", line=dict(color=ACCENT_AMBER, width=2.0, dash="dash"), marker=dict(size=7)),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Bar(x=labels, y=dnn_rej, name="DNN Rechazo @95%", marker_color=ACCENT_BLUE, showlegend=False),
+        row=2,
+        col=1,
+    )
+    fig.add_trace(
+        go.Bar(x=labels, y=cls_rej, name="Cortes Rechazo @95%", marker_color=ACCENT_AMBER, showlegend=False),
+        row=2,
+        col=1,
+    )
+    if nom_auc > 0.0:
+        fig.add_hline(y=nom_auc, line_dash="dot", line_color=ACCENT_GREEN, row=1, col=1)
+
+    fig.update_yaxes(range=[0.45, 1.02], title_text="ROC-AUC", row=1, col=1)
+    fig.update_yaxes(range=[0.0, 100.0], title_text="Rechazo [%]", row=2, col=1)
+    fig.update_xaxes(tickangle=-25, row=2, col=1)
+    fig.update_layout(
+        title=dict(
+            text="Robustez en campo (domain shift) del modelo congelado",
+            x=0.02,
+            font=dict(size=16, color=PRIMARY_BLUE),
+        ),
+        template="plotly_white",
+        barmode="group",
+        height=600,
+        margin=dict(l=64, r=32, t=72, b=135),
+        legend=dict(orientation="h", yanchor="top", y=-0.26, xanchor="center", x=0.5),
+    )
+    return fig

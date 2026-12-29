@@ -3,7 +3,7 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-92%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-95%20passed-brightgreen)
 ![Branch](https://img.shields.io/badge/branch-main%20%3D%20volcano--ml-informational)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
@@ -47,6 +47,7 @@ Building a physical muon telescope requires committing to scintillator bar geome
 
 - **Training environment:** `torch 2.14.1+cu126`, **NVIDIA GeForce GTX 1650** (`38.9 MiB` peak VRAM, `134.4 s` total for main model + GBDT + 3-fold CV + 6 Leave-One-Geometry-Out runs).
 - **3-Fold Stratified CV (`MuonResidualDNN`):** `ROC-AUC = 0.9414 ± 0.0015`, `F1 = 0.8508 ± 0.0021`.
+- **Field robustness / domain-shift (`muontoy robustness`, frozen model, 800 events × 10 scenarios):** Nominal `AUC = 0.9268`, mean across 9 shifted mountain scenarios **`0.9203`**, all scenarios `≥ 0.875` (`combined_stress`: **`0.8890`** vs. classical cuts `0.7130`; worst case `gain_drop_35pct`: **`0.8751`**, `ΔAUC = -0.0517`, diagnosis `SENSIBLE`). Full report: `models/ml_robustness_report.json`.
 - **Top features by Integrated Gradients:** `kink_angle_deg` (22.9%), `pe_total` (18.5%), `total_edep_mev` (14.5%), `n_fired_layers` (9.4%), `pe_ratio_max_min` (6.9%).
 
 | Geometry | DNN AUC | GBDT AUC | Classical AUC | DNN Rech@95% | LOGO AUC (unseen shape) |
@@ -163,7 +164,7 @@ Reference runs (`500` events, `seed=12345`) for `volcano_cotopaxi_ml` (with live
 
 ```bash
 python -m pytest -q
-# 92 passed
+# 95 passed
 ```
 
 The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, end-to-end smoke runs, and security/robustness checks (`tests/test_security.py`).
@@ -210,7 +211,7 @@ toymc-muon/
 ├── results/                        # Curated v2.0 reference runs & index
 │   └── README.md
 ├── scripts/                        # Helper CLI, training & diagram scripts
-├── tests/                          # 92 automated pytest unit/physics/ML/security tests
+├── tests/                          # 95 automated pytest unit/physics/ML/security tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher

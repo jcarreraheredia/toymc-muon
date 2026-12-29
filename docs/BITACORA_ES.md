@@ -306,3 +306,7 @@ El proyecto se dividió en dos ramas independientes en GitHub (`jcarreraheredia/
       - Creado `muontoy/tomography.py` (`integrated_guan2015_flux_table`, `simulate_muography_campaign`, `invert_density_2d`) con regularización Tikhonov / MAP y acoplamiento opcional de 11 estaciones gravimétricas.
       - Integrada pestaña **"Inversión Tomográfica 2D"** en el Planificador Volcán (`app.py`, `make_tomography_inversion_figure` en `muontoy/ui_plots.py`) con descarga CSV y subcomando CLI `python -m muontoy invert`.
       - Añadida referencia `[tarantola2005]` (**40 referencias**) y pruebas en `tests/test_tomography.py` (**`92 passed`**).
+  11. **Bloque 3 (Fase 14) — Robustez en campo (*domain shift*) (2026-12-29):**
+      - Creado `muontoy/robustness.py` con 10 escenarios andinos (`-10 °C`, `+15 °C`, `DCR ×3/×5`, `PDE -20%/-35%`, `fumarole_radon`, `ToF 600 ps` y estrés combinado) evaluando `models/muon_dnn_volcano.pt` congelado (`weights_only=True`).
+      - Resultados reales (`models/ml_robustness_report.json`, 800 evt × 10 esc.): nominal `AUC = 0.9268`, media en *shift* `0.9203`, `combined_stress = 0.8890` (vs cortes `0.7130`), peor caso `gain_drop_35pct = 0.8751` (`ΔAUC = -0.0517`, diagnóstico `SENSIBLE`).
+      - Añadida pestaña **"Robustez en Campo"** con evaluador de estrés personalizado (`app.py`, `make_ml_robustness_figure`), CLI `python -m muontoy robustness` y `tests/test_robustness.py` (**`95 passed`**).

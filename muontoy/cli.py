@@ -321,12 +321,54 @@ def build_parser() -> argparse.ArgumentParser:
     invert_parser.add_argument("--seed", type=int, default=42)
     invert_parser.add_argument("--out", default="results/inversion_demo")
 
+    rob_parser = subparsers.add_parser(
+        "robustness", help="Evaluar robustez en campo (domain shift) del modelo PyTorch congelado."
+    )
+    rob_parser.add_argument("--model", default="models/muon_dnn_volcano.pt")
+    rob_parser.add_argument("--config", default="configs/volcano_cotopaxi_ml.yaml")
+    rob_parser.add_argument("--events", type=int, default=800)
+    rob_parser.add_argument("--seed", type=int, default=123)
+    rob_parser.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
+    rob_parser.add_argument("--quick", action="store_true", help="Evaluar solo los 4 escenarios principales.")
+    rob_parser.add_argument("--out", default="models/ml_robustness_report.json")
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "robustness":
+        from .robustness import (
+            DEFAULT_FIELD_SCENARIOS,
+            QUICK_SCENARIO_KEYS,
+            evaluate_model_under_domain_shift,
+        )
+
+        scenarios = (
+            [s for s in DEFAULT_FIELD_SCENARIOS if s["key"] in QUICK_SCENARIO_KEYS]
+            if args.quick
+            else DEFAULT_FIELD_SCENARIOS
+        )
+        base_cfg = load_config(Path(args.config))
+        rep = evaluate_model_under_domain_shift(
+            model_path=args.model,
+            base_config=base_cfg,
+            scenarios=scenarios,
+            n_events_per_scenario=int(args.events),
+            seed=int(args.seed),
+            device=args.device,
+            output_path=args.out,
+        )
+        rs = rep["robustness_summary"]
+        print(
+            f"Robustez en campo completada -> {args.out} ({rep['elapsed_seconds']} s)\n"
+            f"  Nominal AUC:    {rs['nominal_auc']:.4f}\n"
+            f"  Peor escenario: {rs['worst_scenario_label']} (AUC={rs['worst_auc']:.4f}, caida={rs['max_auc_drop']:.4f})\n"
+            f"  Diagnostico:    {rs['status']}"
+        )
+        return 0
 
     if args.command == "invert":
         import json

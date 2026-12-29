@@ -176,3 +176,11 @@ A chronological engineering log documenting the iterative design, physics modeli
 - **Forward & inverse module (`muontoy/tomography.py`):** Added `integrated_guan2015_flux_table()` (altitude-aware integral flux), `simulate_muography_campaign()` (Poisson signal + ML-suppressed residual background + systematic subtraction error), and `invert_density_2d()` (first-order Tikhonov / MAP sparse linear solve with optional 11-station joint gravimetry coupling and conduit SNR detection).
 - **UI & CLI:** Added `make_tomography_inversion_figure()` (2×2 Plotly heatmap grid) in `muontoy/ui_plots.py`, new **"Inversión Tomográfica 2D"** tab in the Volcanic Planner (`app.py`) with filter/smoothing/gravimetry controls and CSV export, and `python -m muontoy invert` CLI subcommand writing `inversion_summary.json` and `inversion_maps.npz` (`allow_pickle=False`).
 - **Bibliography & tests:** Added `[tarantola2005]` (`40` verified references) and `tests/test_tomography.py` (5 tests covering flux table monotonicity, Cotopaxi conduit recovery, ML filter improvement over unfiltered, joint gravimetry + exposure scaling, and Plotly/CLI outputs). Suite: **`92 passed`**.
+
+---
+
+## Phase 14 — Block 3: Field Robustness & Domain-Shift Benchmark (2026-12-29)
+
+- **Robustness module (`muontoy/robustness.py`):** Added 10 Andean mountain perturbation scenarios (`nominal_0c`, `cold_minus10c`, `warm_15c`, `dcr_3x`, `dcr_5x`, `gain_drop_20pct`, `gain_drop_35pct`, `fumarole_radon`, `timing_jitter_600ps`, `combined_stress`), non-mutating `apply_field_perturbation()`, and `evaluate_model_under_domain_shift()` loading the frozen checkpoint strictly via `weights_only=True`.
+- **Measured benchmark (`models/ml_robustness_report.json`, 800 evt × 10 scenarios):** Nominal `AUC = 0.9268`, mean shifted `AUC = 0.9203`, `all_above_085 = true`, `combined_stress` `AUC = 0.8890` (vs classical cuts `0.7130`), worst scenario `gain_drop_35pct` `AUC = 0.8751` (`ΔAUC = -0.0517`, `status = SENSIBLE`), confirming SiPM PDE/gain drift dominates over DCR or radon noise.
+- **UI, CLI & tests:** Added `make_ml_robustness_figure()` (`muontoy/ui_plots.py`), **"Robustez en Campo"** tab + custom extreme-condition stress tester in `app.py`, `python -m muontoy robustness` CLI subcommand, and `tests/test_robustness.py` (3 tests). Suite: **`95 passed`**.
