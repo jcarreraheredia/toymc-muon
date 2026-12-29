@@ -274,12 +274,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Carpeta de salida para dataset.npz, metadata.json y sample_preview.csv.",
     )
 
+    train_parser = subparsers.add_parser(
+        "train-ml", help="Entrenar MuonResidualDNN (PyTorch) y comparar contra GBDT y cortes clásicos."
+    )
+    train_parser.add_argument("--dataset", default="datasets/volcano_ml_45k")
+    train_parser.add_argument("--out", default="models")
+    train_parser.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
+    train_parser.add_argument("--epochs", type=int, default=40)
+    train_parser.add_argument("--batch-size", type=int, default=256)
+    train_parser.add_argument("--lr", type=float, default=1.5e-3)
+    train_parser.add_argument("--seed", type=int, default=42)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "train-ml":
+        from .ml import train_and_benchmark
+
+        out = train_and_benchmark(
+            args.dataset,
+            output_dir=args.out,
+            device=args.device,
+            epochs=args.epochs,
+            batch_size=args.batch_size,
+            lr=args.lr,
+            seed=args.seed,
+        )
+        rep = out["report"]
+        print(f"Entrenamiento completado en {rep['device_used']} -> {out['checkpoint_path']}")
+        for key in ("residual_dnn", "gbdt", "classical_cuts"):
+            m = rep["models"][key]
+            print(f"  {key:<16} ROC-AUC={m['roc_auc']:.4f}  F1={m['f1']:.4f}  Rech@95%%={m['bkg_rej_at_95_eff']:.2%}")
+        return 0
 
     if args.command == "dataset":
         from .dataset import generate_ml_dataset
