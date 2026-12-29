@@ -1,8 +1,15 @@
-"""Aplicación web interactiva de MuonToy v1 (Streamlit + Plotly)."""
+"""Aplicación web interactiva de MuonToy (Streamlit + Plotly).
+
+Modos disponibles:
+- 📖 Modo Libro (Guiado): recorrido paso a paso en 5 capítulos amigables.
+- 🧪 Modo Laboratorio (Libre): vista inicial limpia (3 KPIs + Visor 3D multi-traza
+  e individual) con paneles desplegables e historial completo por sesión.
+"""
 
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import json
 import random
 import re
@@ -16,6 +23,7 @@ import streamlit as st
 import yaml
 
 from muontoy.background import ENVIRONMENTS
+from muontoy.geometry import build_detector
 from muontoy.output import save_run
 from muontoy.scan import run_scan
 from muontoy.simulate import simulate
@@ -23,7 +31,11 @@ from muontoy.sipm import effective_dcr_hz
 from muontoy.ui_plots import (
     ACCENT_AMBER,
     ACCENT_BLUE,
+    PRIMARY_BLUE,
+    build_history_row,
+    event_category_counts,
     explain_summary_plain_language,
+    filter_events_by_category,
     get_presets,
     list_saved_runs,
     make_angular_res_figure,
@@ -33,11 +45,13 @@ from muontoy.ui_plots import (
     make_exposure_figure,
     make_gravimetry_figure,
     make_hit_map_figure,
+    make_multi_track_3d_figure,
     make_pe_figure,
     make_scan_figure,
     make_theta_figure,
     make_tilt_opacity_figure,
     make_tof_figure,
+    summarize_activated_scintillators,
 )
 from muontoy.volcano import (
     GravimetryCoupling,
@@ -48,6 +62,31 @@ from muontoy.volcano import (
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+
+MODE_BOOK = "📖 Modo Libro (Guiado)"
+MODE_LAB = "🧪 Modo Laboratorio (Libre)"
+
+VIEW_MULTI = "Todas las trazas juntas"
+VIEW_SINGLE = "Inspeccionar 1 evento"
+
+PANEL_CLEAN = "✨ Vista limpia"
+PANEL_EXPLAIN = "💡 Interpretación"
+PANEL_PLOTS = "📊 Gráficas"
+PANEL_HISTORY = "🕒 Historial de sesión"
+PANEL_VOLCANO = "🌋 Planificador Volcán"
+PANEL_SCAN = "🔬 Barridos (Zoom)"
+PANEL_SAVED = "📂 Corridas guardadas"
+PANEL_EXPORT = "💾 Guardar / Exportar"
+PANEL_DOCS = "📚 Glosario y Bibliografía"
+
+CATEGORY_OPTIONS = [
+    ("con_senal", "Todas con señal"),
+    ("aceptados_ml", "Aceptadas por ML"),
+    ("rechazados_ml", "Rechazadas por ML"),
+    ("cruzan_todas", "Cruzan las 4 capas"),
+    ("absorbidos", "Absorbidas (Pb / Volcán)"),
+    ("todos", "Todos los eventos"),
+]
 
 st.set_page_config(
     page_title="MuonToy — Muografía Volcánica Interactiva",
@@ -62,28 +101,39 @@ st.markdown(
       .plain-box {
         background-color: #EBF4FF;
         border-left: 5px solid #1A365D;
-        padding: 0.9rem 1.15rem;
+        padding: 0.85rem 1.1rem;
         border-radius: 6px;
-        margin: 0.5rem 0 1.0rem 0;
+        margin: 0.4rem 0 0.85rem 0;
         color: #1A202C;
       }
-      .step-card {
-        background-color: #F4F7FB;
+      .book-card {
+        background-color: #F8FAFC;
         border: 1px solid #CBD5E1;
-        border-radius: 8px;
-        padding: 0.85rem 1.0rem;
-        height: 100%;
+        border-radius: 10px;
+        padding: 1.25rem 1.4rem;
+        margin-bottom: 1rem;
+        color: #1E293B;
+        line-height: 1.65;
       }
       .event-badge-ok {
         display: inline-block; background: #DCFCE7; color: #166534;
-        padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 0.85rem;
+        padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 0.82rem;
+      }
+      .event-badge-warn {
+        display: inline-block; background: #FEF3C7; color: #92400E;
+        padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 0.82rem;
       }
       .event-badge-no {
         display: inline-block; background: #FEE2E2; color: #991B1B;
-        padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 0.85rem;
+        padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 0.82rem;
       }
       .small-caption {
-        color: #475569; font-size: 0.88rem; margin-top: -0.5rem; margin-bottom: 0.8rem;
+        color: #475569; font-size: 0.86rem; margin-top: -0.4rem; margin-bottom: 0.7rem;
+      }
+      .scint-chip {
+        display: inline-block; background: #FEE2E2; color: #7F1D1D;
+        border: 1px solid #FCA5A5; border-radius: 6px;
+        padding: 2px 8px; margin: 2px 4px 2px 0; font-size: 0.80rem; font-weight: 600;
       }
     </style>
     """,
@@ -130,7 +180,9 @@ def _apply_geometry_to_config(
     cfg["detector"]["material"] = material
     new_layers: list[dict[str, Any]] = []
     if kind == "bars":
-        for i, (name, axis) in enumerate(zip(["X1", "Y1", "X2", "Y2"], ["x", "y", "x", "y"])):
+        names = ["X1", "Y1", "X2", "Y2"]
+        axes = ["x", "y", "x", "y"]
+        for i, (name, axis) in enumerate(zip(names, axes)):
             new_layers.append(
                 {
                     "name": name,
@@ -165,6 +217,82 @@ def _apply_geometry_to_config(
         cfg.setdefault("lead_shield", {})["z_cm"] = float(0.5 * (new_layers[1]["z_cm"] + new_layers[2]["z_cm"]))
 
 
+def _sync_sidebar_from_config(preset_key: str, cfg: dict[str, Any]) -> None:
+    """Sincroniza los valores de widgets de la barra lateral desde un preset o corrida histórica."""
+    first = cfg["detector"]["layers"][0]
+    kind = str(first.get("kind", "bars")).lower()
+    st.session_state["sb_preset"] = preset_key
+    st.session_state["sb_n_events"] = int(np.clip(cfg["run"].get("n_events", 400), 100, 10000))
+    st.session_state["sb_layer_gap"] = float(np.clip(_default_layer_gap(cfg), 5.0, 40.0))
+    loss = str(cfg.get("energy_loss", {}).get("model", "landau")).lower()
+    st.session_state["sb_loss_model"] = loss if loss in ("landau", "gaussian", "constant") else "landau"
+    st.session_state["sb_noise"] = bool(cfg.get("sipm", {}).get("noise_enabled", True))
+    st.session_state["sb_env"] = bool(cfg.get("environmental_background", {}).get("enabled", False))
+    st.session_state["sb_lead"] = bool(cfg.get("lead_shield", {}).get("enabled", False))
+    st.session_state["sb_ml"] = bool(cfg.get("ml_filter", {}).get("enabled", False))
+    st.session_state["sb_volcano"] = bool(cfg.get("volcano_mode", {}).get("enabled", False))
+    st.session_state["sb_kind"] = kind
+    st.session_state["sb_material"] = str(cfg["detector"].get("material", "EJ200")).upper()
+    if kind == "bars":
+        st.session_state["sb_count"] = int(np.clip(first.get("count", 5), 3, 12))
+        st.session_state["sb_width"] = float(first.get("width_cm", 5.0))
+        st.session_state["sb_pitch"] = float(first.get("pitch_cm", 5.2))
+    else:
+        st.session_state["sb_count"] = int(np.clip(first.get("grid", [3, 3])[0], 2, 6))
+        st.session_state["sb_width"] = float(first.get("tile_size_cm", [10.0, 10.0])[0])
+        st.session_state["sb_pitch"] = float(first.get("pitch_cm", [10.2, 10.2])[0])
+    st.session_state["sb_cos_power"] = float(np.clip(cfg.get("source", {}).get("cos_power", 2.0), 0.0, 12.0))
+    st.session_state["sb_seed"] = int(cfg.get("run", {}).get("seed", 12345))
+    st.session_state["sb_temp"] = float(np.clip(cfg.get("sipm", {}).get("temperature_c", 21.0), -20.0, 45.0))
+    st.session_state["sb_thresh"] = float(np.clip(cfg.get("trigger", {}).get("threshold_pe", 10.0), 1.0, 100.0))
+    st.session_state["sb_min_layers"] = int(np.clip(cfg.get("trigger", {}).get("min_layers", 3), 2, len(cfg["detector"]["layers"])))
+    st.session_state["sb_window"] = float(np.clip(cfg.get("trigger", {}).get("window_ns", 20.0), 2.0, 100.0))
+    st.session_state["sb_env_name"] = str(cfg.get("environmental_background", {}).get("environment", "laboratory")).lower()
+    st.session_state["sb_lead_thick"] = float(np.clip(cfg.get("lead_shield", {}).get("thickness_cm", 2.0), 0.5, 10.0))
+    st.session_state["sb_ml_thresh"] = float(np.clip(cfg.get("ml_filter", {}).get("threshold", 0.5), 0.1, 0.95))
+    st.session_state["sb_volc_target"] = str(cfg.get("volcano_mode", {}).get("target", "cotopaxi")).lower()
+    st.session_state["sb_tilt"] = float(np.clip(cfg.get("volcano_mode", {}).get("tilt_deg", 10.0), 0.0, 25.0))
+    st.session_state["sb_rock"] = float(np.clip(cfg.get("volcano_mode", {}).get("rock_path_m", 800.0), 100.0, 4000.0))
+    st.session_state["sb_tof"] = bool(cfg.get("volcano_mode", {}).get("tof_filter", True))
+    st.session_state["sb_fast_ps"] = float(np.clip(cfg.get("volcano_mode", {}).get("fast_output_ps", 300.0), 100.0, 1000.0))
+    st.session_state["active_preset_key"] = preset_key
+
+
+def _record_run(result: dict[str, Any], preset_key: str, label: str, set_as_ref_if_first: bool = False) -> dict[str, Any]:
+    """Agrega una corrida ejecutada al historial de la sesión actual."""
+    history: list[dict[str, Any]] = st.session_state.setdefault("run_history", [])
+    next_id = (max(h["run_id"] for h in history) + 1) if history else 1
+    entry = {
+        "run_id": next_id,
+        "timestamp": dt.datetime.now().strftime("%H:%M:%S"),
+        "preset_key": preset_key,
+        "label": label,
+        "config": copy.deepcopy(result["config"]),
+        "summary": copy.deepcopy(result["summary"]),
+        "result": result,
+        "is_reference": False,
+    }
+    if set_as_ref_if_first and not history:
+        entry["is_reference"] = True
+        st.session_state["reference_run_id"] = next_id
+    history.append(entry)
+    st.session_state["last_result"] = result
+    st.session_state["active_run_id"] = next_id
+    st.session_state["highlighted_event_id"] = None
+    st.session_state["single_event_id"] = None
+    return entry
+
+
+def _get_reference_entry() -> dict[str, Any] | None:
+    ref_id = st.session_state.get("reference_run_id")
+    if ref_id is None:
+        return None
+    for entry in st.session_state.get("run_history", []):
+        if entry["run_id"] == ref_id:
+            return entry
+    return None
+
+
 def _run_simulation_safe(cfg: dict[str, Any], n_events: int, seed: int) -> dict[str, Any]:
     run_cfg = copy.deepcopy(cfg)
     run_cfg["run"]["n_events"] = int(n_events)
@@ -172,14 +300,769 @@ def _run_simulation_safe(cfg: dict[str, Any], n_events: int, seed: int) -> dict[
     return simulate(run_cfg, n_events=int(n_events), seed=int(seed), show_progress=False)
 
 
-def _format_rate(summary: dict[str, Any]) -> tuple[str, str]:
+def _init_session_state(presets: dict[str, dict[str, Any]]) -> None:
+    if "app_mode" not in st.session_state:
+        st.session_state["app_mode"] = MODE_LAB
+    if "book_chapter" not in st.session_state:
+        st.session_state["book_chapter"] = 0
+    if "active_panel" not in st.session_state:
+        st.session_state["active_panel"] = PANEL_CLEAN
+    if "viewer_mode" not in st.session_state:
+        st.session_state["viewer_mode"] = VIEW_MULTI
+    if "sb_preset" not in st.session_state:
+        _sync_sidebar_from_config("laboratorio", presets["laboratorio"]["config"])
+    if "run_history" not in st.session_state:
+        st.session_state["run_history"] = []
+    if "last_result" not in st.session_state:
+        with st.spinner("Preparando simulación inicial de demostración..."):
+            res = _run_simulation_safe(presets["laboratorio"]["config"], n_events=300, seed=12345)
+        _record_run(res, "laboratorio", presets["laboratorio"]["label"], set_as_ref_if_first=True)
+
+
+def _render_scintillator_chips(event_hits: list[Any]) -> None:
+    scints = summarize_activated_scintillators(event_hits)
+    if not scints:
+        st.caption("Ningún centellador activado en este evento.")
+        return
+    chips_html = "".join(
+        f"<span class='scint-chip'>{s['layer']} #{s['bar_index']} · {s['edep_mev']:.2f} MeV · {s['total_n_fired']} p.e.</span>"
+        for s in scints
+    )
+    st.markdown(f"**Centelladores activados ({len(scints)}):**<br>{chips_html}", unsafe_allow_html=True)
+
+
+def _render_event_card(ev: Any, ev_hits: list[Any], compact: bool = False) -> None:
+    if ev.stopped_in_lead:
+        badge = "<span class='event-badge-warn'>Frenado en plomo</span>"
+    elif ev.absorbed_in_volcano:
+        badge = "<span class='event-badge-warn'>Absorbido en volcán</span>"
+    elif ev.triggered and ev.ml_passed:
+        badge = "<span class='event-badge-ok'>✓ Aceptado (Trigger + ML)</span>"
+    elif ev.triggered and not ev.ml_passed:
+        badge = "<span class='event-badge-no'>✗ Rechazado por ML (activó trigger)</span>"
+    elif ev.n_hits > 0 and not ev.ml_passed:
+        badge = "<span class='event-badge-no'>✗ Rechazado por ML (señal parcial)</span>"
+    else:
+        badge = "<span class='event-badge-warn'>Sin trigger</span>"
+
+    st.markdown(f"#### Muón #{ev.event_id}  {badge}", unsafe_allow_html=True)
+    if compact:
+        st.markdown(
+            f"- **Energía:** `{ev.energy_gev:.2f} GeV` · **θ:** `{ev.theta_deg:.1f}°`\n"
+            f"- **Depósito:** `{ev.total_edep_mev:.2f} MeV` · **Señal:** `{ev.total_n_fired:,} p.e.`\n"
+            f"- **P(muón ML):** `{ev.ml_muon_prob:.2f}` · **ToF:** `{ev.tof_direction}`"
+        )
+    else:
+        theta_reco = f"{ev.theta_reco_deg:.2f}°" if np.isfinite(ev.theta_reco_deg) else "n/a"
+        ang_err = f"{ev.angular_error_deg:.2f}°" if np.isfinite(ev.angular_error_deg) else "n/a"
+        st.markdown(
+            f"- **Energía del muón:** `{ev.energy_gev:.2f} GeV`\n"
+            f"- **Ángulo real (θ, φ):** `{ev.theta_deg:.2f}°`, `{ev.phi_deg:.1f}°`\n"
+            f"- **Ángulo reconstruido:** `{theta_reco}`\n"
+            f"- **Error angular 3D (Δψ):** `{ang_err}`\n"
+            f"- **Energía depositada:** `{ev.total_edep_mev:.2f} MeV`\n"
+            f"- **Señal SiPM total:** `{ev.total_n_fired:,} p.e.`\n"
+            f"- **Probabilidad ML:** `{ev.ml_muon_prob:.2f}` (`{'Aceptado' if ev.ml_passed else 'Rechazado'}`)\n"
+            f"- **Dirección ToF:** `{ev.tof_direction}`\n"
+            f"- **Detenido en Pb / volcán:** `{'Sí' if ev.stopped_in_lead else 'No'}` / `{'Sí' if ev.absorbed_in_volcano else 'No'}`"
+        )
+    _render_scintillator_chips(ev_hits)
+    if not compact:
+        scints = summarize_activated_scintillators(ev_hits)
+        if scints:
+            with st.expander(f"Ver tabla detallada ({len(scints)} barras/tiles)", expanded=False):
+                df_s = pd.DataFrame(
+                    [
+                        {
+                            "Capa": s["layer"],
+                            "Elem": s["bar_index"],
+                            "MeV": round(s["edep_mev"], 2),
+                            "p.e. total": s["total_n_fired"],
+                            "DCR": s["n_dark"],
+                            "t min [ns]": round(s["min_time_ns"], 2),
+                        }
+                        for s in scints
+                    ]
+                )
+                st.dataframe(df_s, hide_index=True, width="stretch")
+
+
+# =====================================================================
+# MODO LIBRO (GUIADO)
+# =====================================================================
+def _render_book_mode(presets: dict[str, dict[str, Any]]) -> None:
+    chapter_titles = [
+        "1. ¿Qué es un muón y cómo ve dentro de un volcán?",
+        "2. El telescopio de centelladores y SiPMs",
+        "3. Lanza tu primera simulación",
+        "4. Limpiando el ruido (plomo, frío, ToF e IA)",
+        "5. Expedición al Cotopaxi y paso al Laboratorio",
+    ]
+    ch = int(np.clip(st.session_state.get("book_chapter", 0), 0, len(chapter_titles) - 1))
+
+    st.progress((ch + 1) / len(chapter_titles), text=f"Capítulo {ch + 1} de {len(chapter_titles)}")
+
+    nav_top1, nav_top2, nav_top3 = st.columns([1, 2.5, 1])
+    if nav_top1.button("← Anterior", disabled=(ch == 0), key="book_prev_top", width="stretch"):
+        st.session_state["book_chapter"] = ch - 1
+        st.rerun()
+    picked = nav_top2.selectbox(
+        "Ir a capítulo",
+        options=list(range(len(chapter_titles))),
+        index=ch,
+        format_func=lambda i: chapter_titles[i],
+        label_visibility="collapsed",
+    )
+    if picked != ch:
+        st.session_state["book_chapter"] = int(picked)
+        st.rerun()
+    if nav_top3.button("Siguiente →", disabled=(ch == len(chapter_titles) - 1), key="book_next_top", width="stretch"):
+        st.session_state["book_chapter"] = ch + 1
+        st.rerun()
+
+    st.markdown(f"## {chapter_titles[ch]}")
+
+    if ch == 0:
+        st.markdown(
+            "<div class='book-card'>"
+            "Imagina una <b>radiografía médica</b>, pero del tamaño de una montaña. En lugar de rayos X artificiales, "
+            "usamos <b>muones cósmicos</b>: partículas naturales e inofensivas que llueven constantemente desde la atmósfera.<br><br>"
+            "Los muones atraviesan fácilmente el aire o el magma caliente (menos denso), pero la roca sólida los frena. "
+            "Mientras más kilómetros de roca tenga que cruzar un muón, mayor energía necesita para sobrevivir."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        rock_m = st.slider("Prueba cambiar el espesor de roca del volcán [m]", 100, 3000, 800, 100)
+        op = calculate_rock_opacity(float(rock_m), density_g_cm3=2.65)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Opacidad", f"{op.opacity_mwe:,.0f} m.w.e.", help="Metros de agua equivalente.")
+        c2.metric("Energía mínima requerida", f"{op.min_energy_gev:,.0f} GeV" if np.isfinite(op.min_energy_gev) else "∞")
+        c3.metric("Fracción que sobrevive", f"{op.transmitted_fraction * 100:.4f}%")
+        st.plotly_chart(make_tilt_opacity_figure("cotopaxi", 2.65, 10.0), width="stretch")
+
+    elif ch == 1:
+        st.markdown(
+            "<div class='book-card'>"
+            "Nuestro detector tiene <b>4 capas apiladas</b> de plástico especial (EJ-200) dispuestas en cruz: "
+            "<b>X1 – Y1 – X2 – Y2</b>. Cuando un muón atraviesa una barra, el plástico produce un destello azul "
+            "que captan los sensores de silicio (<b>SiPM</b>) en los extremos.<br><br>"
+            "Separar más las capas funciona exactamente igual que el <b>zoom de una cámara</b>: "
+            "juntas captan muchos muones (gran angular), separadas ven con mucho más detalle (teleobjetivo)."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        gap_demo = st.slider("Mueve la separación entre capas [cm] y observa el telescopio 3D", 5.0, 30.0, 12.0, 1.0)
+        demo_cfg = copy.deepcopy(presets["laboratorio"]["config"])
+        _apply_geometry_to_config(demo_cfg, "bars", gap_demo, 5, 5.0, 5.2, "EJ200")
+        demo_boxes = build_detector(demo_cfg)
+        st.plotly_chart(make_detector_3d_figure(demo_boxes, demo_cfg), width="stretch")
+
+    elif ch == 2:
+        st.markdown(
+            "<div class='book-card'>"
+            "En una simulación <b>Monte Carlo</b> lanzamos cientos de «muones virtuales» desde el cielo "
+            "siguiendo probabilidades físicas reales. Así podemos probar el diseño antes de soldar un solo cable.<br><br>"
+            "Pulsa el botón de abajo para lanzar <b>300 muones</b> y ver cuáles atraviesan el telescopio."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        if st.button("⚡ Simular 300 muones de demostración", type="primary"):
+            with st.spinner("Lanzando 300 muones cósmicos virtuales..."):
+                demo_res = _run_simulation_safe(presets["laboratorio"]["config"], n_events=300, seed=2026)
+            st.session_state["book_demo_result"] = demo_res
+
+        demo_res = st.session_state.get("book_demo_result") or st.session_state.get("last_result")
+        s = demo_res["summary"]
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Muones que cruzaron las 4 capas", s["n_cross_all_layers"])
+        k2.metric("Eventos que activaron trigger", s["n_triggered"])
+        k3.metric("Energía media depositada", f"{(s.get('mean_total_edep_mev') or 0):.2f} MeV")
+        fig = make_multi_track_3d_figure(demo_res["boxes"], demo_res["config"], demo_res["events"], demo_res["hits"], max_tracks=30)
+        st.plotly_chart(fig, width="stretch")
+        st.caption("Pasa el mouse sobre cualquier línea para ver qué barras de plástico encendió ese muón.")
+
+    elif ch == 3:
+        st.markdown(
+            "<div class='book-card'>"
+            "En un volcán real no solo llegan muones limpios. También hay <b>calor</b> (ruido térmico DCR del SiPM), "
+            "<b>rayos gamma naturales</b> de la roca y muones que entran por la espalda. Para limpiarlos usamos 4 escudos:<br>"
+            "• <b>Frío natural:</b> en el Cotopaxi a -5 °C el ruido del SiPM baja ~83% frente al laboratorio.<br>"
+            "• <b>Placa de plomo (2 cm):</b> frena gammas suaves sin detener muones rápidos.<br>"
+            "• <b>Tiempo de Vuelo (ToF):</b> mide qué capa se encendió primero (~2 ns de diferencia).<br>"
+            "• <b>Red neuronal (ML):</b> analiza alineación, capas y energía para descartar coincidencias falsas."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        demo_res = st.session_state.get("last_result")
+        good = filter_events_by_category(demo_res["events"], "aceptados_ml")
+        bad = filter_events_by_category(demo_res["events"], "rechazados_ml")
+        choice = st.radio("Compara dos ejemplos reales de la simulación:", ["Muón limpio aceptado", "Evento rechazado por ML"], horizontal=True)
+        chosen_list = good if choice == "Muón limpio aceptado" else bad
+        if chosen_list:
+            ev = chosen_list[0]
+            ev_hits = [h for h in demo_res["hits"] if int(h.event_id) == int(ev.event_id)]
+            col_l, col_r = st.columns([2, 1])
+            with col_l:
+                st.plotly_chart(make_detector_3d_figure(demo_res["boxes"], demo_res["config"], ev, ev_hits), width="stretch")
+            with col_r:
+                _render_event_card(ev, ev_hits, compact=False)
+        else:
+            st.info("No hay ejemplos de esa categoría en la última corrida. Ejecuta una en Laboratorio con ML y radiación ambiental activos.")
+
+    else:
+        st.markdown(
+            "<div class='book-card'>"
+            "Si miramos la base plana del Cotopaxi (2.5 km de roca) casi ningún muón logra pasar. "
+            "Pero al ubicarnos en una ladera con <b>inclinación de +10°</b>, el camino se reduce a ~800 m "
+            "y el flujo útil se multiplica por más de <b>100×</b>.<br><br>"
+            "Ajusta cuántos paneles de 1×1 m² y cuántos meses mediríamos para ver qué tan precisa sería la imagen:"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        ec1, ec2 = st.columns(2)
+        n_pan = ec1.selectbox("Paneles modulares (1×1 m²)", [1, 2, 4], index=0, key="book_panels")
+        n_mon = ec2.slider("Meses de campaña", 1, 24, 6, key="book_months")
+        est = ModularExposureEstimator(panel_area_m2=1.0, n_panels=n_pan).estimate_counts(800.0, n_mon * 30.4375, density_g_cm3=2.65)
+        m1, m2 = st.columns(2)
+        m1.metric("Muones útiles estimados", f"{est['expected_muon_counts']:,.0f}")
+        m2.metric("Precisión en densidad", f"±{est['density_precision_pct']:.2f}%")
+        st.plotly_chart(make_exposure_figure(800.0, 2.65, 0.15, n_pan, float(n_mon)), width="stretch")
+        if st.button("🧪 Abrir el Modo Laboratorio (Libre)", type="primary"):
+            st.session_state["app_mode"] = MODE_LAB
+            st.rerun()
+
+    st.divider()
+    nav_b1, _, nav_b3 = st.columns([1, 2.5, 1])
+    if nav_b1.button("← Anterior", disabled=(ch == 0), key="book_prev_bot", width="stretch"):
+        st.session_state["book_chapter"] = ch - 1
+        st.rerun()
+    if nav_b3.button("Siguiente →", disabled=(ch == len(chapter_titles) - 1), key="book_next_bot", width="stretch"):
+        st.session_state["book_chapter"] = ch + 1
+        st.rerun()
+
+
+# =====================================================================
+# BARRA LATERAL MINIMALISTA (MODO LABORATORIO)
+# =====================================================================
+def _build_lab_sidebar(presets: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], int, int, str, bool]:
+    st.sidebar.header("🎛️ Configuración")
+
+    preset_keys = list(presets.keys())
+    prev_preset = st.session_state.get("active_preset_key", "laboratorio")
+    preset_key = st.sidebar.selectbox(
+        "Escenario rápido",
+        options=preset_keys,
+        key="sb_preset",
+        format_func=lambda k: presets[k]["label"],
+    )
+    if preset_key != prev_preset:
+        _sync_sidebar_from_config(preset_key, presets[preset_key]["config"])
+        st.rerun()
+
+    st.sidebar.caption(presets[preset_key]["description"])
+    run_clicked = st.sidebar.button("▶ Ejecutar simulación", type="primary", width="stretch")
+
+    # Solo 3 controles esenciales visibles
+    n_events = int(st.sidebar.slider("Muones a simular", 100, 10000, step=100, key="sb_n_events"))
+    layer_gap = float(
+        st.sidebar.slider(
+            "Separación entre capas [cm]",
+            5.0,
+            40.0,
+            step=1.0,
+            key="sb_layer_gap",
+            help="Como el zoom de una cámara: más separación = mayor precisión angular.",
+        )
+    )
+    loss_model = st.sidebar.selectbox(
+        "Pérdida de energía (dE/dx)",
+        options=["landau", "gaussian", "constant"],
+        key="sb_loss_model",
+        format_func=lambda m: {"landau": "Landau (realista)", "gaussian": "Gaussiano", "constant": "Constante"}[m],
+    )
+
+    cfg = copy.deepcopy(presets[preset_key]["config"])
+    cfg.setdefault("energy_loss", {})["model"] = loss_model
+
+    # Expander 1: Filtros (cerrado por defecto)
+    with st.sidebar.expander("🛡️ Filtros (SiPM, ambiente, plomo, ML, volcán)", expanded=False):
+        cfg.setdefault("sipm", {})["noise_enabled"] = st.toggle("Ruido SiPM real", key="sb_noise")
+        cfg.setdefault("environmental_background", {})["enabled"] = st.toggle("Radiación ambiental", key="sb_env")
+        cfg.setdefault("lead_shield", {})["enabled"] = st.toggle("Placa de plomo", key="sb_lead")
+        cfg.setdefault("ml_filter", {})["enabled"] = st.toggle("Filtro Deep Learning (ML)", key="sb_ml")
+        cfg.setdefault("volcano_mode", {})["enabled"] = st.toggle("Modo Volcán (roca + ToF)", key="sb_volcano")
+
+        env_names = list(ENVIRONMENTS.keys())
+        cfg["environmental_background"]["environment"] = st.selectbox(
+            "Entorno / roca", options=env_names, key="sb_env_name", format_func=lambda k: ENVIRONMENTS[k].name
+        )
+        cfg["lead_shield"]["thickness_cm"] = float(st.slider("Grosor plomo [cm]", 0.5, 10.0, step=0.5, key="sb_lead_thick"))
+        cfg["ml_filter"]["threshold"] = float(st.slider("Umbral ML", 0.1, 0.95, step=0.05, key="sb_ml_thresh"))
+        if cfg["volcano_mode"]["enabled"]:
+            cfg["volcano_mode"]["target"] = st.selectbox("Volcán objetivo", ["cotopaxi", "antisana"], key="sb_volc_target", format_func=str.title)
+            cfg["volcano_mode"]["tilt_deg"] = float(st.slider("Inclinación [°]", 0.0, 25.0, step=1.0, key="sb_tilt"))
+            cfg["volcano_mode"]["rock_path_m"] = float(st.slider("Espesor roca [m]", 100.0, 4000.0, step=50.0, key="sb_rock"))
+            cfg["volcano_mode"]["tof_filter"] = st.toggle("Filtro ToF", key="sb_tof")
+            cfg["volcano_mode"]["fast_output_ps"] = float(st.slider("Fast Output [ps]", 100.0, 1000.0, step=50.0, key="sb_fast_ps"))
+
+    # Expander 2: Geometría y avanzados (cerrado por defecto)
+    with st.sidebar.expander("⚙️ Geometría y ajustes avanzados", expanded=False):
+        geom_kind = st.selectbox(
+            "Tipo de capas",
+            options=["bars", "tiles"],
+            key="sb_kind",
+            format_func=lambda k: "Barras cruzadas (X–Y)" if k == "bars" else "Baldosas (tiles)",
+        )
+        material = st.selectbox("Material centellador", ["EJ200", "BC408"], key="sb_material")
+        max_c = 12 if geom_kind == "bars" else 6
+        min_c = 3 if geom_kind == "bars" else 2
+        st.session_state["sb_count"] = int(np.clip(st.session_state.get("sb_count", 5), min_c, max_c))
+        count_val = int(st.slider("Barras / lado N×N", min_c, max_c, key="sb_count"))
+        width_val = float(st.number_input("Ancho [cm]", 1.0, 25.0, step=0.5, key="sb_width"))
+        pitch_val = float(st.number_input("Pitch [cm]", 1.0, 30.0, step=0.2, key="sb_pitch"))
+        if pitch_val < width_val:
+            pitch_val = width_val
+        _apply_geometry_to_config(cfg, geom_kind, layer_gap, count_val, width_val, pitch_val, material)
+
+        if str(cfg["source"]["kind"]).lower() == "cosmic":
+            cfg["source"]["cos_power"] = float(st.slider("Exponente cosⁿθ", 0.0, 12.0, step=0.5, key="sb_cos_power"))
+        seed = int(st.number_input("Semilla aleatoria", step=1, key="sb_seed"))
+        temp_c = float(st.slider("Temperatura [°C]", -20.0, 45.0, step=1.0, key="sb_temp"))
+        cfg["sipm"]["temperature_c"] = temp_c
+        st.caption(f"DCR efectivo: **{effective_dcr_hz(cfg['sipm']) / 1000:.0f} kHz**")
+        cfg["trigger"]["threshold_pe"] = float(st.slider("Umbral trigger [p.e.]", 1.0, 100.0, step=1.0, key="sb_thresh"))
+        cfg["trigger"]["min_layers"] = int(st.slider("Capas mínimas", 2, len(cfg["detector"]["layers"]), key="sb_min_layers"))
+        cfg["trigger"]["window_ns"] = float(st.slider("Ventana [ns]", 2.0, 100.0, step=1.0, key="sb_window"))
+
+    seed = int(st.session_state.get("sb_seed", 12345))
+
+    # Mini resumen del historial de sesión al pie de la barra lateral
+    st.sidebar.divider()
+    n_hist = len(st.session_state.get("run_history", []))
+    ref_entry = _get_reference_entry()
+    ref_txt = f"⭐ Ref: **#{ref_entry['run_id']}**" if ref_entry else "Sin referencia fijada"
+    st.sidebar.caption(f"🕒 Historial de sesión: **{n_hist}** corrida(s) · {ref_txt}")
+
+    return cfg, n_events, seed, preset_key, run_clicked
+
+
+# =====================================================================
+# SECCIONES DEL MODO LABORATORIO
+# =====================================================================
+def _render_kpis(summary: dict[str, Any]) -> None:
+    ref = _get_reference_entry()
+    active_id = st.session_state.get("active_run_id")
+    use_ref = ref is not None and ref["run_id"] != active_id
+    rs = ref["summary"] if use_ref else None
+
+    k1, k2, k3 = st.columns(3)
+
+    n_trig = int(summary.get("n_triggered", 0))
+    n_ev = max(int(summary.get("n_events", 1)), 1)
+    n_rej_ml = int(summary.get("n_rejected_by_ml", 0))
+    if use_ref and rs is not None:
+        d_eff = 100.0 * ((n_trig / n_ev) - (rs.get("n_triggered", 0) / max(rs.get("n_events", 1), 1)))
+        trig_delta = f"{d_eff:+.1f} pp vs #{ref['run_id']}"
+    else:
+        trig_delta = f"{100.0 * n_trig / n_ev:.1f}% del total · {n_rej_ml} rech. ML"
+    k1.metric("Eventos con trigger", f"{n_trig} / {n_ev}", trig_delta)
+
     rate = summary.get("weighted_rate_hz")
-    err = summary.get("rate_uncertainty_hz")
     if rate is None:
-        return "Modo haz", "Sin tasa cósmica"
-    if err is not None:
-        return f"{rate:.3f} Hz", f"± {err:.3f} Hz (~{rate * 60:.0f}/min)"
-    return f"{rate:.3f} Hz", f"~{rate * 60:.0f} muones/min"
+        k2.metric("Tasa estimada", "Modo haz", "Sin tasa cósmica")
+    else:
+        r_ref = rs.get("weighted_rate_hz") if (use_ref and rs is not None) else None
+        r_delta = f"{rate - r_ref:+.3f} Hz vs #{ref['run_id']}" if r_ref is not None else f"~{rate * 60:.0f} muones/min"
+        k2.metric("Tasa estimada", f"{rate:.3f} Hz", r_delta)
+
+    ang = summary.get("mean_angular_resolution_deg")
+    if ang is None:
+        k3.metric("Resolución angular", "n/a", f"{summary.get('n_tracks_reconstructed', 0)} trazas")
+    else:
+        a_ref = rs.get("mean_angular_resolution_deg") if (use_ref and rs is not None) else None
+        if a_ref is not None:
+            k3.metric("Resolución angular", f"{ang:.2f}°", f"{ang - a_ref:+.2f}° vs #{ref['run_id']}", delta_color="inverse")
+        else:
+            k3.metric("Resolución angular", f"{ang:.2f}°", f"{summary.get('n_tracks_reconstructed', 0)} trazas (menor = mejor)")
+
+
+def _render_3d_section(result: dict[str, Any]) -> None:
+    events = result["events"]
+    hits = result["hits"]
+    boxes = result["boxes"]
+    cfg = result["config"]
+
+    counts = event_category_counts(events)
+    cat_keys = [k for k, _ in CATEGORY_OPTIONS]
+    cat_labels = {k: f"{lbl} ({counts[k]})" for k, lbl in CATEGORY_OPTIONS}
+
+    c_mode, c_cat, c_extra = st.columns([1.6, 1.8, 1.2])
+    with c_mode:
+        vm = st.segmented_control(
+            "Modo de visor",
+            options=[VIEW_MULTI, VIEW_SINGLE],
+            default=st.session_state.get("viewer_mode", VIEW_MULTI),
+            selection_mode="single",
+            label_visibility="collapsed",
+        )
+        if vm is not None:
+            st.session_state["viewer_mode"] = vm
+        viewer_mode = st.session_state["viewer_mode"]
+
+    with c_cat:
+        category = st.selectbox(
+            "Filtrar eventos",
+            options=cat_keys,
+            format_func=lambda k: cat_labels[k],
+            label_visibility="collapsed",
+            key="viewer_category",
+        )
+
+    filtered = filter_events_by_category(events, category)
+    if category == "rechazados_ml" and not cfg.get("ml_filter", {}).get("enabled", False):
+        st.warning("El **Filtro Deep Learning (ML)** está desactivado en la barra lateral (expander *Filtros*). Actívalo y ejecuta para ver eventos rechazados.")
+
+    if not filtered:
+        st.info("No hay eventos en esta categoría para la corrida actual. Prueba otra categoría o ajusta los filtros.")
+        st.plotly_chart(make_detector_3d_figure(boxes, cfg), width="stretch")
+        return
+
+    ids = [int(e.event_id) for e in filtered]
+    hits_by_event: dict[int, list[Any]] = {}
+    for h in hits:
+        hits_by_event.setdefault(int(h.event_id), []).append(h)
+
+    if viewer_mode == VIEW_MULTI:
+        with c_extra:
+            max_tracks = int(st.slider("Máx. trazas 3D", 10, 100, 40, 5, label_visibility="collapsed"))
+
+        hl_id = st.session_state.get("highlighted_event_id")
+        if hl_id is not None and hl_id not in ids:
+            hl_id = None
+            st.session_state["highlighted_event_id"] = None
+
+        col_3d, col_side = st.columns([2.35, 1.0])
+        with col_3d:
+            fig_multi = make_multi_track_3d_figure(
+                boxes,
+                cfg,
+                filtered,
+                hits,
+                max_tracks=max_tracks,
+                highlighted_event_id=hl_id,
+            )
+            sel = st.plotly_chart(
+                fig_multi,
+                width="stretch",
+                on_select="rerun",
+                selection_mode="points",
+                key="visor_3d_multi",
+            )
+            # Detectar clic en una traza para fijarla y resaltar todos sus centelladores
+            pts = getattr(getattr(sel, "selection", None), "points", None) or []
+            if pts:
+                cd = pts[0].get("customdata")
+                if isinstance(cd, (list, tuple)) and cd:
+                    cd = cd[0]
+                if cd is not None:
+                    clicked_id = int(cd)
+                    if clicked_id in ids and clicked_id != st.session_state.get("last_clicked_track_id"):
+                        st.session_state["last_clicked_track_id"] = clicked_id
+                        st.session_state["highlighted_event_id"] = clicked_id
+                        st.rerun()
+            st.caption("💡 Pasa el mouse sobre cualquier traza para ver sus centelladores activados, o haz clic para resaltarla en 3D.")
+
+        with col_side:
+            pick_opts: list[int | None] = [None] + ids[:200]
+            cur_hl = st.session_state.get("highlighted_event_id")
+            if cur_hl not in pick_opts:
+                cur_hl = None
+            picked_hl = st.selectbox(
+                "Resaltar traza",
+                options=pick_opts,
+                index=pick_opts.index(cur_hl),
+                format_func=lambda v: "Ninguna (ver todas)" if v is None else f"Muón #{v}",
+            )
+            if picked_hl != cur_hl:
+                st.session_state["highlighted_event_id"] = picked_hl
+                st.rerun()
+
+            if picked_hl is not None:
+                ev = next(e for e in filtered if int(e.event_id) == int(picked_hl))
+                ev_hits = hits_by_event.get(int(picked_hl), [])
+                _render_event_card(ev, ev_hits, compact=True)
+                if st.button("🔍 Aislar esta traza", width="stretch"):
+                    st.session_state["viewer_mode"] = VIEW_SINGLE
+                    st.session_state["single_event_id"] = int(picked_hl)
+                    st.rerun()
+            else:
+                st.markdown(
+                    "<div class='plain-box'><b>Leyenda rápida</b><br>"
+                    "🟢 Aceptada (Trigger + ML)<br>"
+                    "🔴 Rechazada por ML<br>"
+                    "🟣 Absorbida (Pb / Volcán)<br>"
+                    "⚪ Sin trigger<br><br>"
+                    "Selecciona o haz clic en una traza para iluminar <b>todos los centelladores</b> que activó.</div>",
+                    unsafe_allow_html=True,
+                )
+    else:
+        cur_id = st.session_state.get("single_event_id")
+        if cur_id not in ids:
+            cur_id = ids[0]
+            st.session_state["single_event_id"] = cur_id
+        idx = ids.index(cur_id)
+
+        with c_extra:
+            b1, b2, b3 = st.columns(3)
+            if b1.button("←", help="Evento anterior", width="stretch"):
+                st.session_state["single_event_id"] = ids[(idx - 1) % len(ids)]
+                st.rerun()
+            if b2.button("🎲", help="Evento aleatorio", width="stretch"):
+                st.session_state["single_event_id"] = random.choice(ids)
+                st.rerun()
+            if b3.button("→", help="Evento siguiente", width="stretch"):
+                st.session_state["single_event_id"] = ids[(idx + 1) % len(ids)]
+                st.rerun()
+
+        col_3d, col_info = st.columns([2.25, 1.05])
+        ev = next(e for e in filtered if int(e.event_id) == int(cur_id))
+        ev_hits = hits_by_event.get(int(cur_id), [])
+        with col_3d:
+            st.plotly_chart(make_detector_3d_figure(boxes, cfg, event=ev, event_hits=ev_hits), width="stretch")
+        with col_info:
+            picked_single = st.selectbox("Elegir evento", options=ids[:300], index=ids[:300].index(cur_id) if cur_id in ids[:300] else 0, format_func=lambda v: f"Muón #{v}")
+            if int(picked_single) != int(cur_id):
+                st.session_state["single_event_id"] = int(picked_single)
+                st.rerun()
+            _render_event_card(ev, ev_hits, compact=False)
+
+
+def _render_explain_panel(result: dict[str, Any]) -> None:
+    lines_html = []
+    for line in explain_summary_plain_language(result["summary"], result["config"]):
+        formatted = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", line)
+        formatted = re.sub(r"`(.+?)`", r"<code>\1</code>", formatted)
+        lines_html.append(f"<li>{formatted}</li>")
+    st.markdown(
+        f"<div class='plain-box'><b>💡 Resumen en lenguaje sencillo</b><ul style='margin:0.35rem 0 0 1.2rem;'>{''.join(lines_html)}</ul></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _render_plots_panel(result: dict[str, Any]) -> None:
+    events, hits, boxes, cfg = result["events"], result["hits"], result["boxes"], result["config"]
+    pair = st.radio(
+        "Elige qué par de gráficas ver:",
+        ["Energía y luz SiPM", "Ángulo y mapa de barras", "Linealidad y resolución", "Ver todas (6)"],
+        horizontal=True,
+    )
+    if pair in ("Energía y luz SiPM", "Ver todas (6)"):
+        g1, g2 = st.columns(2)
+        with g1:
+            st.plotly_chart(make_edep_figure(events), width="stretch")
+            st.markdown("<p class='small-caption'>Pérdida típica de ~2 MeV/cm en plástico (pico ~8 MeV en 4 capas).</p>", unsafe_allow_html=True)
+        with g2:
+            st.plotly_chart(make_pe_figure(events), width="stretch")
+            st.markdown("<p class='small-caption'>Microceldas disparadas (p.e.) por cada evento con señal.</p>", unsafe_allow_html=True)
+    if pair in ("Linealidad y resolución", "Ver todas (6)"):
+        g3, g4 = st.columns(2)
+        with g3:
+            st.plotly_chart(make_energy_vs_pe_figure(events), width="stretch")
+            st.markdown("<p class='small-caption'>Relación lineal = el SiPM mide sin saturarse.</p>", unsafe_allow_html=True)
+        with g4:
+            st.plotly_chart(make_angular_res_figure(events), width="stretch")
+            st.markdown("<p class='small-caption'>Error angular 3D Δψ (más cerca de 0° = mayor nitidez).</p>", unsafe_allow_html=True)
+    if pair in ("Ángulo y mapa de barras", "Ver todas (6)"):
+        g5, g6 = st.columns(2)
+        with g5:
+            st.plotly_chart(make_theta_figure(events, cfg), width="stretch")
+            st.markdown("<p class='small-caption'>Ángulo real de llegada vs. curva teórica cósmica.</p>", unsafe_allow_html=True)
+        with g6:
+            st.plotly_chart(make_hit_map_figure(hits, boxes), width="stretch")
+            st.markdown("<p class='small-caption'>Impactos registrados por cada barra o baldosa.</p>", unsafe_allow_html=True)
+
+
+def _render_history_panel() -> None:
+    history: list[dict[str, Any]] = st.session_state.get("run_history", [])
+    if not history:
+        st.info("Todavía no hay corridas en el historial de esta sesión.")
+        return
+
+    rows = [build_history_row(e) for e in reversed(history)]
+    hist_df = pd.DataFrame(rows)
+    st.dataframe(hist_df, hide_index=True, width="stretch")
+
+    ids = [e["run_id"] for e in reversed(history)]
+    label_map = {e["run_id"]: f"#{e['run_id']} — {e['label']} ({e['timestamp']})" for e in history}
+    c_sel, c_restore, c_ref = st.columns([2.2, 1.4, 1.4])
+    chosen_id = c_sel.selectbox("Seleccionar corrida", options=ids, format_func=lambda i: label_map[i], label_visibility="collapsed")
+    chosen = next(e for e in history if e["run_id"] == chosen_id)
+
+    if c_restore.button("↩ Restaurar configuración", width="stretch"):
+        st.session_state["last_result"] = chosen["result"]
+        st.session_state["active_run_id"] = chosen["run_id"]
+        st.session_state["highlighted_event_id"] = None
+        _sync_sidebar_from_config(chosen["preset_key"], chosen["config"])
+        st.rerun()
+
+    is_ref = bool(chosen.get("is_reference"))
+    btn_lbl = "Quitar ⭐ Referencia" if is_ref else "⭐ Marcar como Referencia"
+    if c_ref.button(btn_lbl, width="stretch"):
+        for e in history:
+            e["is_reference"] = False
+        if is_ref:
+            st.session_state["reference_run_id"] = None
+        else:
+            chosen["is_reference"] = True
+            st.session_state["reference_run_id"] = chosen["run_id"]
+        st.rerun()
+
+    if len(history) >= 2:
+        labels = [f"#{e['run_id']}" for e in history]
+        rates = [e["summary"].get("weighted_rate_hz") for e in history]
+        angs = [e["summary"].get("mean_angular_resolution_deg") for e in history]
+        p1, p2 = st.columns(2)
+        with p1:
+            fig_r = go.Figure(go.Bar(x=labels, y=[r if r is not None else 0 for r in rates], marker_color=ACCENT_BLUE))
+            fig_r.update_layout(title="Tasa [Hz] en la sesión", template="plotly_white", height=280, margin=dict(t=42, b=36))
+            st.plotly_chart(fig_r, width="stretch")
+        with p2:
+            fig_a = go.Figure(go.Bar(x=labels, y=[a if a is not None else 0 for a in angs], marker_color=ACCENT_AMBER))
+            fig_a.update_layout(title="Resolución angular [°] (menor = mejor)", template="plotly_white", height=280, margin=dict(t=42, b=36))
+            st.plotly_chart(fig_a, width="stretch")
+
+
+def _render_volcano_planner() -> None:
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        volcano = st.selectbox("Volcán", ["cotopaxi", "antisana"], format_func=str.title)
+        tilt_deg = st.slider("Inclinación [°]", 0.0, 25.0, 10.0, 0.5)
+    with c2:
+        use_topo = st.checkbox("Espesor topográfico automático", value=True)
+        topo_path = TopographicSurvey(volcano_name=volcano).rock_path_m(tilt_deg)
+        rock_path_m = topo_path if use_topo else st.slider("Espesor manual [m]", 100.0, 4000.0, float(np.clip(topo_path, 100.0, 4000.0)), 50.0)
+        density = st.slider("Densidad roca [g/cm³]", 1.8, 3.2, 2.65, 0.05)
+    with c3:
+        tof_dist_cm = st.slider("Separación frontal-trasera [cm]", 20.0, 150.0, 60.0, 5.0)
+        fast_ps = st.slider("Jitter Fast Output [ps]", 100.0, 1000.0, 300.0, 25.0)
+    with c4:
+        n_panels = st.selectbox("Paneles de 1×1 m²", [1, 2, 4], index=0)
+        months = st.slider("Campaña [meses]", 1.0, 24.0, 6.0, 1.0)
+        temp_mtn = st.slider("Temperatura [°C]", -15.0, 25.0, -5.0, 1.0)
+
+    opacity = calculate_rock_opacity(rock_path_m, density_g_cm3=density)
+    tof = TimeOfFlightFilter(distance_layers_cm=tof_dist_cm, sigma_timing_ps=fast_ps)
+    n_sigmas = (2.0 * tof.expected_tof_ns) / tof.sigma_tof_ns
+    exp_res = ModularExposureEstimator(panel_area_m2=1.0, n_panels=n_panels).estimate_counts(rock_path_m, months * 30.4375, solid_angle_sr=0.15, density_g_cm3=density)
+    dcr_mtn = effective_dcr_hz({"dcr_hz": 1_200_000.0, "temperature_c": temp_mtn}) / 1000.0
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("E_min requerida", f"{opacity.min_energy_gev:.0f} GeV" if np.isfinite(opacity.min_energy_gev) else "∞", f"{opacity.opacity_mwe:.0f} m.w.e.")
+    m2.metric("Separación ToF", f"{n_sigmas:.1f} σ", f"Δt = ±{tof.expected_tof_ns:.2f} ns")
+    m3.metric("Precisión densidad", f"±{exp_res['density_precision_pct']:.2f}%", f"{exp_res['expected_muon_counts']:,.0f} muones")
+    m4.metric("DCR en montaña", f"{dcr_mtn:.0f} kHz", f"{temp_mtn:+.0f} °C")
+
+    p1, p2 = st.columns(2)
+    with p1:
+        st.plotly_chart(make_tilt_opacity_figure(volcano, density, tilt_deg), width="stretch")
+    with p2:
+        st.plotly_chart(make_tof_figure(tof_dist_cm, fast_ps), width="stretch")
+    p3, p4 = st.columns(2)
+    with p3:
+        st.plotly_chart(make_exposure_figure(rock_path_m, density, 0.15, n_panels, months), width="stretch")
+    with p4:
+        gc1, gc2, gc3 = st.columns(3)
+        d_rho = gc1.slider("Δρ magma", -1.0, 0.8, -0.4, 0.05)
+        rad_m = gc2.slider("Radio [m]", 100.0, 1200.0, 500.0, 50.0)
+        depth_m = gc3.slider("Prof. [m]", 300.0, 3000.0, 1200.0, 100.0)
+        st.plotly_chart(make_gravimetry_figure(d_rho, rad_m, depth_m), width="stretch")
+
+
+def _render_scan_panel(active_cfg: dict[str, Any]) -> None:
+    param_labels = {
+        "layer_gap": "Separación entre capas [cm]",
+        "pitch_cm": "Pitch entre centros [cm]",
+        "width_cm": "Ancho de barras [cm]",
+        "count": "Barras por capa",
+        "threshold_pe": "Umbral trigger [p.e.]",
+        "cos_power": "Exponente cosⁿθ",
+    }
+    defaults = {
+        "layer_gap": "5, 10, 15, 20, 25",
+        "pitch_cm": "5.0, 5.2, 5.6, 6.2, 7.0",
+        "width_cm": "3.0, 4.0, 5.0, 6.0",
+        "count": "3, 4, 5, 6, 8",
+        "threshold_pe": "5, 10, 25, 50, 100",
+        "cos_power": "0, 2, 4, 6, 10",
+    }
+    s1, s2, s3, s4 = st.columns([2, 2, 1, 1])
+    param = s1.selectbox("Parámetro", options=list(param_labels.keys()), format_func=lambda k: param_labels[k])
+    raw_values = s2.text_input("Valores", value=defaults[param])
+    scan_events = s3.number_input("Eventos/pt", 100, 5000, 400, 100)
+    if s4.button("▶ Barrer", type="primary", width="stretch"):
+        values = [float(v.strip()) for v in raw_values.split(",") if v.strip()]
+        if len(values) < 2:
+            st.warning("Ingresa al menos 2 valores separados por coma.")
+        else:
+            with st.spinner(f"Ejecutando barrido de '{param}'..."):
+                st.session_state["last_scan"] = run_scan(copy.deepcopy(active_cfg), param, values, int(scan_events), int(active_cfg["run"].get("seed", 12345)), output_dir=None)
+
+    scan_data = st.session_state.get("last_scan")
+    if scan_data is None:
+        st.info("Elige un parámetro y pulsa **▶ Barrer** para comparar tasa vs. resolución angular.")
+        return
+    st.plotly_chart(make_scan_figure(scan_data), width="stretch")
+    df = pd.DataFrame(scan_data["results"])
+    st.dataframe(df, hide_index=True, width="stretch")
+    st.download_button("⬇ Descargar CSV", df.to_csv(index=False), f"scan_{scan_data['param_name']}.csv", "text/csv")
+
+
+def _render_saved_runs_panel() -> None:
+    runs = list_saved_runs(PROJECT_ROOT / "results")
+    if not runs:
+        st.info("No hay corridas guardadas en `results/`.")
+        return
+    names = [r["name"] for r in runs]
+    selected = st.multiselect("Comparar corridas en disco", options=names, default=names[: min(4, len(names))])
+    chosen = [r for r in runs if r["name"] in selected]
+    if chosen:
+        df = pd.DataFrame(
+            [
+                {
+                    "Corrida": r["name"],
+                    "Eventos": r["summary"].get("n_events"),
+                    "Triggers": r["summary"].get("n_triggered"),
+                    "Tasa [Hz]": round(r["summary"]["weighted_rate_hz"], 3) if r["summary"].get("weighted_rate_hz") is not None else None,
+                    "Res. [°]": round(r["summary"]["mean_angular_resolution_deg"], 2) if r["summary"].get("mean_angular_resolution_deg") is not None else None,
+                    "dE/dx": r["summary"].get("energy_loss", {}).get("model", "n/a"),
+                }
+                for r in chosen
+            ]
+        )
+        st.dataframe(df, hide_index=True, width="stretch")
+
+    inspect_name = st.selectbox("Inspeccionar detalles de", options=names)
+    run = next(r for r in runs if r["name"] == inspect_name)
+    with st.expander("Ver summary.json", expanded=False):
+        st.json(run["summary"])
+    if run["npz_path"]:
+        with np.load(run["npz_path"]) as data:
+            npz_dict = {k: data[k] for k in data.files}
+        c1, c2 = st.columns(2)
+        c1.plotly_chart(make_edep_figure(npz_dict), width="stretch")
+        c2.plotly_chart(make_pe_figure(npz_dict), width="stretch")
+
+
+def _render_export_panel(result: dict[str, Any]) -> None:
+    summary, cfg = result["summary"], result["config"]
+    ex1, ex2, ex3, ex4 = st.columns([2, 1, 1, 1])
+    save_name = ex1.text_input("Nombre de carpeta", value="streamlit_run", label_visibility="collapsed")
+    if ex2.button("Guardar en results/", width="stretch"):
+        safe = "".join(c for c in save_name if c.isalnum() or c in ("_", "-")) or "streamlit_run"
+        out_dir = save_run(result, PROJECT_ROOT / "results" / safe, make_plots=False)
+        st.success(f"Guardado en `{out_dir.relative_to(PROJECT_ROOT)}`.")
+    ex3.download_button("⬇ summary.json", json.dumps(summary, indent=2, ensure_ascii=False), "summary.json", "application/json", width="stretch")
+    ex4.download_button("⬇ config.yaml", yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True), "config.yaml", "application/x-yaml", width="stretch")
 
 
 def _resolve_doc_path(primary: str, fallback: str) -> Path | None:
@@ -192,379 +1075,100 @@ def _resolve_doc_path(primary: str, fallback: str) -> Path | None:
     return None
 
 
-def _render_onboarding() -> None:
-    st.title("🌋 MuonToy — Simulador Interactivo de Muografía Volcánica")
-    st.caption(
-        "Explora cómo un telescopio de centelladores y sensores SiPM detecta muones cósmicos, "
-        "filtra la radiación volcánica y permite hacer radiografías del interior de volcanes como el Cotopaxi o el Antisana."
-    )
-    with st.expander("👋 ¿Nuevo aquí? Cómo funciona la muografía en 30 segundos", expanded=False):
-        c1, c2, c3, c4 = st.columns(4)
-        c1.markdown("<div class='step-card'><b>1. Rayos cósmicos</b><br>Constantemente caen muones del cielo. Son inofensivos y pueden atravesar rocas enormes.</div>", unsafe_allow_html=True)
-        c2.markdown("<div class='step-card'><b>2. Destellos y SiPM</b><br>Al cruzar 4 capas de plástico especial (EJ-200), producen luz azul que miden los sensores de silicio (SiPM).</div>", unsafe_allow_html=True)
-        c3.markdown("<div class='step-card'><b>3. Filtros de ruido</b><br>Separamos muones reales del ruido usando una placa de plomo, tiempo de vuelo (ToF) y una red neuronal.</div>", unsafe_allow_html=True)
-        c4.markdown("<div class='step-card'><b>4. Mapa del volcán</b><br>Contar cuántos muones atraviesan cada ángulo revela zonas densas (roca) y zonas livianas (magma o cavidades).</div>", unsafe_allow_html=True)
-
-
-def _build_sidebar_config(presets: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], int, int, bool]:
-    st.sidebar.header("🎛️ Controles de Simulación")
-    selected_preset_key = st.sidebar.selectbox(
-        "Escenario rápido",
-        options=list(presets.keys()),
-        format_func=lambda k: presets[k]["label"],
-        help="Elige un experimento preconfigurado para empezar al instante.",
-    )
-    preset = presets[selected_preset_key]
-    st.sidebar.info(preset["description"])
-
-    cfg = copy.deepcopy(preset["config"])
-    default_n = int(cfg["run"].get("n_events", 500))
-    default_seed = int(cfg["run"].get("seed", 12345))
-    default_gap = _default_layer_gap(cfg)
-    first_layer = cfg["detector"]["layers"][0]
-    default_kind = str(first_layer.get("kind", "bars")).lower()
-    default_count = int(first_layer.get("count", 5)) if default_kind == "bars" else int(first_layer.get("grid", [3, 3])[0])
-    default_width = float(first_layer.get("width_cm", 5.0)) if default_kind == "bars" else float(first_layer.get("tile_size_cm", [10.0, 10.0])[0])
-    default_pitch = float(first_layer.get("pitch_cm", 5.2)) if default_kind == "bars" else float(first_layer.get("pitch_cm", [10.2, 10.2])[0])
-
-    run_clicked = st.sidebar.button("▶ Ejecutar simulación", type="primary", width="stretch")
-
-    st.sidebar.subheader("Ajustes rápidos")
-    n_events = st.sidebar.slider("Muones a simular", 100, 10000, min(max(default_n, 100), 10000), 100)
-    layer_gap = st.sidebar.slider("Separación entre capas [cm]", 5.0, 40.0, float(np.clip(default_gap, 5.0, 40.0)), 1.0)
-    loss_options = ["landau", "gaussian", "constant"]
-    cur_loss = str(cfg.get("energy_loss", {}).get("model", "landau")).lower()
-    cfg.setdefault("energy_loss", {})["model"] = st.sidebar.selectbox(
-        "Modelo de pérdida de energía",
-        options=loss_options,
-        index=loss_options.index(cur_loss) if cur_loss in loss_options else 0,
-        format_func=lambda m: {"landau": "Landau (realista, asimétrico)", "gaussian": "Gaussiano (simétrico)", "constant": "Constante + fluctuación"}[m],
-    )
-
-    st.sidebar.markdown("**Módulos físicos activos**")
-    cfg.setdefault("sipm", {})["noise_enabled"] = st.sidebar.toggle("Ruido SiPM real (DCR / OCT / AP)", value=bool(cfg.get("sipm", {}).get("noise_enabled", True)))
-    cfg.setdefault("environmental_background", {})["enabled"] = st.sidebar.toggle("Radiación ambiental volcánica", value=bool(cfg.get("environmental_background", {}).get("enabled", False)))
-    cfg.setdefault("lead_shield", {})["enabled"] = st.sidebar.toggle("Placa de plomo protectora", value=bool(cfg.get("lead_shield", {}).get("enabled", False)))
-    cfg.setdefault("ml_filter", {})["enabled"] = st.sidebar.toggle("Filtro Deep Learning (ML)", value=bool(cfg.get("ml_filter", {}).get("enabled", False)))
-    volcano_on = st.sidebar.toggle("Modo Volcán (roca + ToF)", value=bool(cfg.get("volcano_mode", {}).get("enabled", False)))
-    cfg.setdefault("volcano_mode", {})["enabled"] = volcano_on
-
-    with st.sidebar.expander("⚙️ Ajustes avanzados (geometría, SiPM y trigger)", expanded=False):
-        geom_kind = st.selectbox("Tipo de capas", ["bars", "tiles"], index=0 if default_kind == "bars" else 1, format_func=lambda k: "Barras cruzadas (X–Y)" if k == "bars" else "Baldosas cuadradas (tiles)")
-        material = st.selectbox("Material centellador", ["EJ200", "BC408"], index=0 if str(cfg["detector"]["material"]).upper() == "EJ200" else 1)
-        count_or_grid = st.slider("Barras por capa" if geom_kind == "bars" else "Lado de cuadrícula (N×N)", 2 if geom_kind == "tiles" else 3, 6 if geom_kind == "tiles" else 12, int(np.clip(default_count, 2 if geom_kind == "tiles" else 3, 6 if geom_kind == "tiles" else 12)))
-        width_cm = st.number_input("Ancho de barra [cm]" if geom_kind == "bars" else "Lado de baldosa [cm]", 1.0, 25.0, float(default_width), 0.5)
-        pitch_cm = st.number_input("Separación centro-centro (pitch) [cm]", 1.0, 30.0, float(max(default_pitch, width_cm)), 0.2)
-        _apply_geometry_to_config(cfg, geom_kind, layer_gap, count_or_grid, width_cm, pitch_cm, material)
-
-        if str(cfg["source"]["kind"]).lower() == "cosmic":
-            cfg["source"]["cos_power"] = float(st.slider("Exponente angular (cosⁿθ)", 0.0, 12.0, float(cfg["source"].get("cos_power", 2.0)), 0.5))
-        seed = int(st.number_input("Semilla aleatoria (reproducibilidad)", value=default_seed, step=1))
-
-        temp_c = st.slider("Temperatura ambiente [°C]", -20.0, 45.0, float(cfg["sipm"].get("temperature_c", 21.0)), 1.0)
-        cfg["sipm"]["temperature_c"] = float(temp_c)
-        st.caption(f"DCR efectivo a {temp_c:+.0f} °C: **{effective_dcr_hz(cfg['sipm']) / 1000:.0f} kHz**")
-        cfg["trigger"]["threshold_pe"] = float(st.slider("Umbral de trigger [p.e.]", 1.0, 100.0, float(cfg["trigger"].get("threshold_pe", 10.0)), 1.0))
-        cfg["trigger"]["min_layers"] = int(st.slider("Capas mínimas en coincidencia", 2, len(cfg["detector"]["layers"]), int(cfg["trigger"].get("min_layers", 3))))
-        cfg["trigger"]["window_ns"] = float(st.slider("Ventana de coincidencia [ns]", 2.0, 100.0, float(cfg["trigger"].get("window_ns", 20.0)), 1.0))
-
-        env_names = list(ENVIRONMENTS.keys())
-        cur_env = str(cfg.get("environmental_background", {}).get("environment", "cotopaxi")).lower()
-        cfg["environmental_background"]["environment"] = st.selectbox("Tipo de roca / entorno", env_names, index=env_names.index(cur_env) if cur_env in env_names else 0, format_func=lambda k: ENVIRONMENTS[k].name)
-        cfg["lead_shield"]["thickness_cm"] = float(st.slider("Grosor placa de plomo [cm]", 0.5, 10.0, float(cfg["lead_shield"].get("thickness_cm", 2.0)), 0.5))
-        cfg["ml_filter"]["threshold"] = float(st.slider("Umbral de probabilidad ML", 0.1, 0.95, float(cfg["ml_filter"].get("threshold", 0.5)), 0.05))
-        if volcano_on:
-            cfg["volcano_mode"]["target"] = st.selectbox("Volcán objetivo", ["cotopaxi", "antisana"], index=0 if str(cfg["volcano_mode"].get("target", "cotopaxi")).lower() == "cotopaxi" else 1, format_func=str.title)
-            cfg["volcano_mode"]["tilt_deg"] = float(st.slider("Inclinación topográfica [°]", 0.0, 25.0, float(cfg["volcano_mode"].get("tilt_deg", 10.0)), 1.0))
-            cfg["volcano_mode"]["rock_path_m"] = float(st.slider("Espesor de roca atravesado [m]", 100.0, 4000.0, float(cfg["volcano_mode"].get("rock_path_m", 800.0)), 50.0))
-            cfg["volcano_mode"]["tof_filter"] = st.toggle("Filtro Tiempo de Vuelo (ToF)", value=bool(cfg["volcano_mode"].get("tof_filter", True)))
-            cfg["volcano_mode"]["fast_output_ps"] = float(st.slider("Resolución Fast Output [ps]", 100.0, 1000.0, float(cfg["volcano_mode"].get("fast_output_ps", 300.0)), 50.0))
-
-    return cfg, n_events, seed, run_clicked
-
-
-def _render_simulator_tab(result: dict[str, Any]) -> None:
-    summary, cfg, events, hits, boxes = result["summary"], result["config"], result["events"], result["hits"], result["boxes"]
-    rate_val, rate_delta = _format_rate(summary)
-    trig_eff = summary.get("trigger_efficiency")
-    ang_res = summary.get("mean_angular_resolution_deg")
-    n_filtered = int(summary.get("n_stopped_in_lead", 0)) + int(summary.get("n_rejected_by_ml", 0)) + int(summary.get("n_absorbed_in_volcano", 0)) + int(summary.get("n_rejected_by_tof", 0))
-
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Eventos con trigger", f"{summary['n_triggered']} / {summary['n_events']}", f"{(summary.get('overall_efficiency') or 0.0):.1%} del total")
-    k2.metric("Eficiencia de trigger", f"{trig_eff:.1%}" if trig_eff is not None else "n/a", f"{summary['n_cross_all_layers']} cruzaron las 4 capas")
-    k3.metric("Tasa estimada", rate_val, rate_delta)
-    k4.metric("Resolución angular", f"{ang_res:.2f}°" if ang_res is not None else "n/a", f"{summary.get('n_tracks_reconstructed', 0)} trazas")
-    k5.metric("Eventos filtrados", str(n_filtered), "Pb / ML / Volcán / ToF")
-
-    lines_html = []
-    for line in explain_summary_plain_language(summary, cfg):
-        formatted = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", line)
-        formatted = re.sub(r"`(.+?)`", r"<code>\1</code>", formatted)
-        lines_html.append(f"<li>{formatted}</li>")
-    st.markdown(f"<div class='plain-box'><b>💡 Interpretación rápida</b><ul style='margin:0.35rem 0 0 1.2rem;'>{''.join(lines_html)}</ul></div>", unsafe_allow_html=True)
-
-    st.subheader("🧭 Visor 3D del telescopio e inspector de eventos")
-    filter_choice = st.radio("Filtrar eventos para inspeccionar:", ["Con trigger", "Cruzan las 4 capas", "Rechazados por ML", "Absorbidos en plomo/volcán", "Todos"], horizontal=True)
-    if filter_choice == "Con trigger":
-        filtered_events = [e for e in events if e.triggered]
-    elif filter_choice == "Cruzan las 4 capas":
-        filtered_events = [e for e in events if e.crosses_all_layers]
-    elif filter_choice == "Rechazados por ML":
-        filtered_events = [e for e in events if e.triggered and not e.ml_passed]
-    elif filter_choice == "Absorbidos en plomo/volcán":
-        filtered_events = [e for e in events if e.stopped_in_lead or e.absorbed_in_volcano]
-    else:
-        filtered_events = list(events)
-
-    col_3d, col_info = st.columns([2.2, 1.0])
-    if not filtered_events:
-        with col_3d:
-            st.warning(f"No hay eventos en la categoría «{filter_choice}». Mostrando solo la geometría.")
-            st.plotly_chart(make_detector_3d_figure(boxes, cfg), width="stretch")
-    else:
-        with col_info:
-            ids = [int(e.event_id) for e in filtered_events]
-            if "inspected_event_id" not in st.session_state or st.session_state["inspected_event_id"] not in ids:
-                st.session_state["inspected_event_id"] = ids[0]
-            bcol1, bcol2 = st.columns([1, 1])
-            if bcol1.button("🎲 Evento aleatorio", width="stretch"):
-                st.session_state["inspected_event_id"] = random.choice(ids)
-            chosen_id = bcol2.selectbox("ID de evento", ids, index=ids.index(st.session_state["inspected_event_id"]), label_visibility="collapsed")
-            st.session_state["inspected_event_id"] = int(chosen_id)
-            selected_event = next(e for e in filtered_events if int(e.event_id) == int(chosen_id))
-            selected_hits = [h for h in hits if int(h.event_id) == int(chosen_id)]
-
-            badge = "<span class='event-badge-ok'>✓ Trigger activado</span>" if selected_event.triggered else "<span class='event-badge-no'>✗ Sin trigger</span>"
-            st.markdown(f"### Evento #{selected_event.event_id}  {badge}", unsafe_allow_html=True)
-            st.markdown(
-                f"""
-                - **Energía del muón:** `{selected_event.energy_gev:.2f} GeV`
-                - **Ángulo real (θ, φ):** `{selected_event.theta_deg:.2f}°`, `{selected_event.phi_deg:.1f}°`
-                - **Ángulo reconstruido:** `{f"{selected_event.theta_reco_deg:.2f}°" if np.isfinite(selected_event.theta_reco_deg) else "n/a"}`
-                - **Error angular 3D (Δψ):** `{f"{selected_event.angular_error_deg:.2f}°" if np.isfinite(selected_event.angular_error_deg) else "n/a"}`
-                - **Energía depositada:** `{selected_event.total_edep_mev:.2f} MeV`
-                - **Señal SiPM total:** `{selected_event.total_n_fired:,} p.e.`
-                - **Probabilidad ML (es muón):** `{selected_event.ml_muon_prob:.2f}` (`{"Aceptado" if selected_event.ml_passed else "Rechazado"}`)
-                - **Dirección ToF:** `{selected_event.tof_direction}`
-                - **Detenido en plomo / volcán:** `{"Sí" if selected_event.stopped_in_lead else "No"}` / `{"Sí" if selected_event.absorbed_in_volcano else "No"}`
-                """
-            )
-            active_hits = [h for h in selected_hits if h.n_fired > 0]
-            if active_hits:
-                with st.expander(f"Ver tabla de {len(active_hits)} señales en SiPM", expanded=False):
-                    df_h = pd.DataFrame([{"Capa": h.layer, "Elem": h.bar_index, "MeV": round(h.edep_mev, 2), "p.e.": h.n_fired, "DCR": h.n_dark, "ns": round(h.time_ns, 2)} for h in active_hits])
-                    st.dataframe(df_h, hide_index=True, width="stretch")
-
-        with col_3d:
-            st.plotly_chart(make_detector_3d_figure(boxes, cfg, event=selected_event, event_hits=selected_hits), width="stretch")
-
-    st.divider()
-    st.subheader("📊 Diagnóstico estadístico de la corrida")
-    g1, g2 = st.columns(2)
-    with g1:
-        st.plotly_chart(make_edep_figure(events), width="stretch")
-        st.markdown("<p class='small-caption'>Un muón pierde ~2 MeV por cm de plástico. Con 4 capas verás un pico cerca de 8 MeV.</p>", unsafe_allow_html=True)
-    with g2:
-        st.plotly_chart(make_pe_figure(events), width="stretch")
-        st.markdown("<p class='small-caption'>Muestra cuántos fotoelectrones (celdas disparadas) sumó cada evento.</p>", unsafe_allow_html=True)
-
-    g3, g4 = st.columns(2)
-    with g3:
-        st.plotly_chart(make_energy_vs_pe_figure(events), width="stretch")
-        st.markdown("<p class='small-caption'>Una línea recta confirma que el SiPM mide sin saturarse.</p>", unsafe_allow_html=True)
-    with g4:
-        st.plotly_chart(make_theta_figure(events, cfg), width="stretch")
-        st.markdown("<p class='small-caption'>Compara el ángulo real simulado contra la ley teórica cósmica.</p>", unsafe_allow_html=True)
-
-    g5, g6 = st.columns(2)
-    with g5:
-        st.plotly_chart(make_hit_map_figure(hits, boxes), width="stretch")
-        st.markdown("<p class='small-caption'>Las barras centrales suelen registrar más impactos por geometría.</p>", unsafe_allow_html=True)
-    with g6:
-        st.plotly_chart(make_angular_res_figure(events), width="stretch")
-        st.markdown("<p class='small-caption'>Cuanto más cerca de 0°, más nítida será la imagen del volcán.</p>", unsafe_allow_html=True)
-
-    st.divider()
-    st.subheader("💾 Guardar y exportar resultados")
-    ex1, ex2, ex3, ex4 = st.columns([2, 1, 1, 1])
-    save_name = ex1.text_input("Nombre de carpeta en results/", value="streamlit_run", label_visibility="collapsed")
-    if ex2.button("Guardar en results/", width="stretch"):
-        safe_name = "".join(c for c in save_name if c.isalnum() or c in ("_", "-")) or "streamlit_run"
-        out_dir = save_run(result, PROJECT_ROOT / "results" / safe_name, make_plots=False)
-        st.success(f"Guardado en `{out_dir.relative_to(PROJECT_ROOT)}`.")
-    ex3.download_button("⬇ Descargar summary.json", json.dumps(summary, indent=2, ensure_ascii=False), "summary.json", "application/json", width="stretch")
-    ex4.download_button("⬇ Descargar config.yaml", yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True), "config.yaml", "application/x-yaml", width="stretch")
-
-
-def _render_volcano_planner_tab() -> None:
-    st.subheader("🌋 Planificador instantáneo de muografía volcánica")
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        volcano = st.selectbox("Volcán", ["cotopaxi", "antisana"], format_func=str.title)
-        tilt_deg = st.slider("Inclinación topográfica [°]", 0.0, 25.0, 10.0, 0.5)
-    with c2:
-        use_topo = st.checkbox("Usar espesor topográfico automático", value=True)
-        topo_path = TopographicSurvey(volcano_name=volcano).rock_path_m(tilt_deg)
-        rock_path_m = topo_path if use_topo else st.slider("Espesor manual de roca [m]", 100.0, 4000.0, float(max(100.0, min(4000.0, topo_path))), 50.0)
-        density = st.slider("Densidad media de la roca [g/cm³]", 1.8, 3.2, 2.65, 0.05)
-    with c3:
-        tof_dist_cm = st.slider("Separación frontal-trasera [cm]", 20.0, 150.0, 60.0, 5.0)
-        fast_ps = st.slider("Jitter Fast Output SiPM [ps]", 100.0, 1000.0, 300.0, 25.0)
-    with c4:
-        n_panels = st.selectbox("Paneles de 1×1 m²", [1, 2, 4], index=0)
-        months = st.slider("Duración de campaña [meses]", 1.0, 24.0, 6.0, 1.0)
-        temp_mountain = st.slider("Temperatura en montaña [°C]", -15.0, 25.0, -5.0, 1.0)
-
-    opacity = calculate_rock_opacity(rock_path_m, density_g_cm3=density)
-    tof = TimeOfFlightFilter(distance_layers_cm=tof_dist_cm, sigma_timing_ps=fast_ps)
-    n_sigmas = (2.0 * tof.expected_tof_ns) / tof.sigma_tof_ns
-    exp_res = ModularExposureEstimator(panel_area_m2=1.0, n_panels=n_panels).estimate_counts(rock_path_m, months * 30.4375, solid_angle_sr=0.15, density_g_cm3=density)
-    dcr_lab = effective_dcr_hz({"dcr_hz": 1_200_000.0, "temperature_c": 21.0}) / 1000.0
-    dcr_mtn = effective_dcr_hz({"dcr_hz": 1_200_000.0, "temperature_c": temp_mountain}) / 1000.0
-
-    m1, m2, m3, m4, m5, m6 = st.columns(6)
-    m1.metric("Espesor de roca", f"{rock_path_m:.0f} m", f"{opacity.opacity_mwe:.0f} m.w.e.")
-    m2.metric("E_min requerida", f"{opacity.min_energy_gev:.0f} GeV" if np.isfinite(opacity.min_energy_gev) else "∞")
-    m3.metric("Separación ToF", f"{n_sigmas:.1f} σ", f"Δt = ±{tof.expected_tof_ns:.2f} ns")
-    m4.metric("Muones esperados", f"{exp_res['expected_muon_counts']:,.0f}", f"{n_panels} m² · {months:g} meses")
-    m5.metric("Precisión δρ/ρ", f"±{exp_res['density_precision_pct']:.2f}%")
-    m6.metric("DCR en montaña", f"{dcr_mtn:.0f} kHz", f"{100 * (dcr_mtn - dcr_lab) / dcr_lab:+.0f}% vs 21 °C")
-
-    p1, p2 = st.columns(2)
-    p1.plotly_chart(make_tilt_opacity_figure(volcano, density, tilt_deg), width="stretch")
-    p2.plotly_chart(make_tof_figure(tof_dist_cm, fast_ps), width="stretch")
-    p3, p4 = st.columns(2)
-    p3.plotly_chart(make_exposure_figure(rock_path_m, density, 0.15, n_panels, months), width="stretch")
-    with p4:
-        gc1, gc2, gc3 = st.columns(3)
-        d_rho = gc1.slider("Δρ magma [g/cm³]", -1.0, 0.8, -0.4, 0.05)
-        rad_m = gc2.slider("Radio cámara [m]", 100.0, 1200.0, 500.0, 50.0)
-        depth_m = gc3.slider("Profundidad [m]", 300.0, 3000.0, 1200.0, 100.0)
-        bouguer = GravimetryCoupling.bouguer_slab_mgal(d_rho, 2.0 * rad_m)
-        st.plotly_chart(make_gravimetry_figure(d_rho, rad_m, depth_m), width="stretch")
-        st.caption(f"Referencia rápida (placa de Bouguer equivalente de {2 * rad_m:.0f} m): **Δg ≈ {bouguer:+.2f} mGal**.")
-
-
-def _render_scan_tab(active_cfg: dict[str, Any]) -> None:
-    st.subheader("🔬 Barridos de diseño: el efecto «zoom» del telescopio")
-    param_labels = {"layer_gap": "Separación entre capas [cm]", "pitch_cm": "Separación entre centros [cm]", "width_cm": "Ancho de barras [cm]", "count": "Número de barras por capa", "threshold_pe": "Umbral de trigger [p.e.]", "cos_power": "Exponente angular (cos_power)"}
-    defaults_by_param = {"layer_gap": "5, 10, 15, 20, 25", "pitch_cm": "5.0, 5.2, 5.6, 6.2, 7.0", "width_cm": "3.0, 4.0, 5.0, 6.0", "count": "3, 4, 5, 6, 8", "threshold_pe": "5, 10, 25, 50, 100", "cos_power": "0, 2, 4, 6, 10"}
-    s1, s2, s3, s4 = st.columns([2, 2, 1, 1])
-    param = s1.selectbox("Parámetro a variar", list(param_labels.keys()), format_func=lambda k: param_labels[k])
-    raw_values = s2.text_input("Valores (separados por coma)", value=defaults_by_param[param])
-    scan_events = s3.number_input("Eventos / punto", 100, 5000, 500, 100)
-    if s4.button("▶ Correr barrido", type="primary", width="stretch"):
-        values = [float(v.strip()) for v in raw_values.split(",") if v.strip()]
-        if len(values) < 2:
-            st.warning("Ingresa al menos 2 valores separados por coma.")
-        else:
-            with st.spinner(f"Ejecutando barrido de '{param}'..."):
-                st.session_state["last_scan"] = run_scan(copy.deepcopy(active_cfg), param_name=param, values=values, n_events=int(scan_events), seed=int(active_cfg["run"].get("seed", 12345)), output_dir=None)
-    scan_data = st.session_state.get("last_scan")
-    if scan_data is None:
-        st.info("Elige un parámetro y pulsa **▶ Correr barrido**.")
-        return
-    st.plotly_chart(make_scan_figure(scan_data), width="stretch")
-    df = pd.DataFrame(scan_data["results"])
-    st.dataframe(df, hide_index=True, width="stretch")
-    st.download_button("⬇ Descargar tabla CSV", df.to_csv(index=False), f"scan_{scan_data['param_name']}.csv", "text/csv")
-
-
-def _render_saved_runs_tab() -> None:
-    st.subheader("📂 Comparador de corridas guardadas (`results/`)")
-    runs = list_saved_runs(PROJECT_ROOT / "results")
-    if not runs:
-        st.info("Aún no hay corridas guardadas en `results/`.")
-        return
-    names = [r["name"] for r in runs]
-    selected_names = st.multiselect("Selecciona corridas para comparar", names, default=names[: min(4, len(names))])
-    chosen = [r for r in runs if r["name"] in selected_names]
-    if chosen:
-        comp_df = pd.DataFrame(
-            [
-                {
-                    "Corrida": r["name"],
-                    "Eventos": r["summary"].get("n_events"),
-                    "Triggers": r["summary"].get("n_triggered"),
-                    "Efic. global [%]": round(100.0 * r["summary"]["overall_efficiency"], 2) if r["summary"].get("overall_efficiency") is not None else None,
-                    "Tasa [Hz]": round(r["summary"]["weighted_rate_hz"], 3) if r["summary"].get("weighted_rate_hz") is not None else None,
-                    "Res. angular [°]": round(r["summary"]["mean_angular_resolution_deg"], 2) if r["summary"].get("mean_angular_resolution_deg") is not None else None,
-                    "dE/dx": r["summary"].get("energy_loss", {}).get("model", "n/a"),
-                }
-                for r in chosen
-            ]
-        )
-        st.dataframe(comp_df, hide_index=True, width="stretch")
-        c1, c2 = st.columns(2)
-        fig_r = go.Figure(go.Bar(x=comp_df["Corrida"], y=comp_df["Tasa [Hz]"], marker_color=ACCENT_BLUE))
-        fig_r.update_layout(title="Tasa estimada [Hz] por corrida", template="plotly_white", height=320)
-        c1.plotly_chart(fig_r, width="stretch")
-        fig_a = go.Figure(go.Bar(x=comp_df["Corrida"], y=comp_df["Res. angular [°]"], marker_color=ACCENT_AMBER))
-        fig_a.update_layout(title="Resolución angular media [°]", template="plotly_white", height=320)
-        c2.plotly_chart(fig_a, width="stretch")
-
-    inspect_name = st.selectbox("Corrida", names)
-    inspect_run = next(r for r in runs if r["name"] == inspect_name)
-    with st.expander("Ver summary.json completo", expanded=False):
-        st.json(inspect_run["summary"])
-    if inspect_run["npz_path"]:
-        with np.load(inspect_run["npz_path"]) as data:
-            npz_dict = {k: data[k] for k in data.files}
-        k1, k2 = st.columns(2)
-        k1.plotly_chart(make_edep_figure(npz_dict), width="stretch")
-        k2.plotly_chart(make_pe_figure(npz_dict), width="stretch")
-        k3, k4 = st.columns(2)
-        k3.plotly_chart(make_hit_map_figure(npz_dict), width="stretch")
-        k4.plotly_chart(make_angular_res_figure(npz_dict), width="stretch")
-
-
-def _render_docs_tab() -> None:
-    st.subheader("📚 Glosario sencillo y bibliografía")
-    q = st.text_input("🔍 Buscar término en el glosario", placeholder="Ej: muón, SiPM, Landau, ToF...").strip().lower()
+def _render_docs_panel() -> None:
+    q = st.text_input("🔍 Buscar en glosario", placeholder="Ej: muón, SiPM, Landau, ToF...").strip().lower()
     matches = [i for i in GLOSSARY_ITEMS if not q or q in i[0].lower() or q in i[1].lower() or q in i[2].lower()]
     if matches:
-        st.dataframe(pd.DataFrame(matches, columns=["Término", "Categoría", "Explicación sencilla"]), hide_index=True, width="stretch")
-    st.divider()
-    bib_md_path = _resolve_doc_path("BIBLIOGRAFIA.md", "docs/BIBLIOGRAFIA_ES.md")
-    bib_tex_path = _resolve_doc_path("referencias.bib", "docs/referencias.bib")
+        st.dataframe(pd.DataFrame(matches, columns=["Término", "Categoría", "Explicación"]), hide_index=True, width="stretch")
+    bib_md = _resolve_doc_path("BIBLIOGRAFIA.md", "docs/BIBLIOGRAFIA_ES.md")
+    bib_tex = _resolve_doc_path("referencias.bib", "docs/referencias.bib")
     d1, d2 = st.columns(2)
-    if bib_md_path is not None:
-        bib_md_text = bib_md_path.read_text(encoding="utf-8")
-        d1.download_button("⬇ Descargar BIBLIOGRAFIA.md", bib_md_text, bib_md_path.name, "text/markdown", width="stretch")
-        with st.expander("Ver bibliografía completa verificada (34 referencias)", expanded=False):
-            st.markdown(bib_md_text)
-    if bib_tex_path is not None:
-        d2.download_button("⬇ Descargar referencias.bib (LaTeX / Zotero)", bib_tex_path.read_text(encoding="utf-8"), bib_tex_path.name, "application/x-bibtex", width="stretch")
+    if bib_md is not None:
+        txt = bib_md.read_text(encoding="utf-8")
+        d1.download_button("⬇ BIBLIOGRAFIA.md", txt, bib_md.name, "text/markdown", width="stretch")
+        with st.expander("Ver bibliografía completa (34 referencias)", expanded=False):
+            st.markdown(txt)
+    if bib_tex is not None:
+        d2.download_button("⬇ referencias.bib", bib_tex.read_text(encoding="utf-8"), bib_tex.name, "application/x-bibtex", width="stretch")
+
+
+def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:
+    active_cfg, n_events, seed, preset_key, run_clicked = _build_lab_sidebar(presets)
+    if run_clicked:
+        with st.spinner(f"Simulando {n_events:,} muones cósmicos..."):
+            res = _run_simulation_safe(active_cfg, n_events=n_events, seed=seed)
+        _record_run(res, preset_key, presets[preset_key]["label"])
+
+    result = st.session_state["last_result"]
+    _render_kpis(result["summary"])
+
+    st.divider()
+    _render_3d_section(result)
+
+    st.divider()
+    st.caption("Explora más herramientas solo cuando las necesites:")
+    panel_opts = [
+        PANEL_CLEAN,
+        PANEL_EXPLAIN,
+        PANEL_PLOTS,
+        PANEL_HISTORY,
+        PANEL_VOLCANO,
+        PANEL_SCAN,
+        PANEL_SAVED,
+        PANEL_EXPORT,
+        PANEL_DOCS,
+    ]
+    picked_panel = st.segmented_control(
+        "Panel adicional",
+        options=panel_opts,
+        default=st.session_state.get("active_panel", PANEL_CLEAN),
+        selection_mode="single",
+        label_visibility="collapsed",
+    )
+    if picked_panel is not None:
+        st.session_state["active_panel"] = picked_panel
+    panel = st.session_state["active_panel"]
+
+    if panel == PANEL_EXPLAIN:
+        _render_explain_panel(result)
+    elif panel == PANEL_PLOTS:
+        _render_plots_panel(result)
+    elif panel == PANEL_HISTORY:
+        _render_history_panel()
+    elif panel == PANEL_VOLCANO:
+        _render_volcano_planner()
+    elif panel == PANEL_SCAN:
+        _render_scan_panel(active_cfg)
+    elif panel == PANEL_SAVED:
+        _render_saved_runs_panel()
+    elif panel == PANEL_EXPORT:
+        _render_export_panel(result)
+    elif panel == PANEL_DOCS:
+        _render_docs_panel()
 
 
 def main() -> None:
-    _render_onboarding()
     presets = get_presets()
-    active_cfg, n_events, seed, run_clicked = _build_sidebar_config(presets)
+    _init_session_state(presets)
 
-    if "last_result" not in st.session_state:
-        with st.spinner("Preparando simulación inicial de demostración..."):
-            st.session_state["last_result"] = _run_simulation_safe(presets["laboratorio"]["config"], n_events=300, seed=12345)
+    h1, h2 = st.columns([1.4, 2.2])
+    with h1:
+        st.markdown("### 🌋 MuonToy")
+    with h2:
+        mode = st.segmented_control(
+            "Modo de la app",
+            options=[MODE_BOOK, MODE_LAB],
+            default=st.session_state.get("app_mode", MODE_LAB),
+            selection_mode="single",
+            label_visibility="collapsed",
+        )
+        if mode is not None:
+            st.session_state["app_mode"] = mode
 
-    if run_clicked:
-        with st.spinner(f"Simulando {n_events:,} muones cósmicos..."):
-            st.session_state["last_result"] = _run_simulation_safe(active_cfg, n_events=n_events, seed=seed)
-            st.session_state.pop("inspected_event_id", None)
-
-    tab_sim, tab_volc, tab_scan, tab_cmp, tab_docs = st.tabs(
-        ["🚀 Simulador y Visor 3D", "🌋 Planificador Volcánico", "🔬 Barridos de Diseño (Zoom)", "📂 Comparador de Corridas", "📚 Guía, Glosario y Bibliografía"]
-    )
-    with tab_sim:
-        _render_simulator_tab(st.session_state["last_result"])
-    with tab_volc:
-        _render_volcano_planner_tab()
-    with tab_scan:
-        _render_scan_tab(active_cfg)
-    with tab_cmp:
-        _render_saved_runs_tab()
-    with tab_docs:
-        _render_docs_tab()
+    if st.session_state["app_mode"] == MODE_BOOK:
+        _render_book_mode(presets)
+    else:
+        _render_lab_mode(presets)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ def get_presets() -> dict[str, dict[str, Any]]:
 
     # 1. Laboratorio estándar (cos²θ realista)
     lab_cfg = copy.deepcopy(base_default)
-    lab_cfg["run"]["n_events"] = 500
+    lab_cfg["run"]["n_events"] = 400
     lab_cfg["source"]["cos_power"] = 2.0
     lab_cfg["energy_loss"]["model"] = "landau"
     lab_cfg["sipm"]["noise_enabled"] = True
@@ -55,7 +55,11 @@ def get_presets() -> dict[str, dict[str, Any]]:
     lab_cfg["volcano_mode"]["enabled"] = False
 
     # 2. Volcán Cotopaxi con inclinación (+10°)
+    # Nota: para ~800 m de roca E_min ≈ 450 GeV, por eso subimos el espectro del generador.
     coto_tilt_cfg = copy.deepcopy(lab_cfg)
+    coto_tilt_cfg["run"]["n_events"] = 400
+    coto_tilt_cfg["source"]["e_min_gev"] = 150.0
+    coto_tilt_cfg["source"]["e_max_gev"] = 6000.0
     coto_tilt_cfg["sipm"]["temperature_c"] = -5.0
     coto_tilt_cfg["environmental_background"]["environment"] = "cotopaxi"
     coto_tilt_cfg["volcano_mode"]["enabled"] = True
@@ -66,7 +70,10 @@ def get_presets() -> dict[str, dict[str, Any]]:
     coto_tilt_cfg["volcano_mode"]["fast_output_ps"] = 300.0
 
     # 3. Volcán Cotopaxi base plana profunda (2.5 km de roca)
+    # E_min ≈ 6.5 TeV: la mayoría se absorbe, solo sobreviven muones ultraenergéticos.
     coto_base_cfg = copy.deepcopy(coto_tilt_cfg)
+    coto_base_cfg["source"]["e_min_gev"] = 1000.0
+    coto_base_cfg["source"]["e_max_gev"] = 15000.0
     coto_base_cfg["volcano_mode"]["tilt_deg"] = 0.0
     coto_base_cfg["volcano_mode"]["rock_path_m"] = 2500.0
 
@@ -248,6 +255,205 @@ def _cuboid_mesh(
     )
 
 
+def _clip_ray_segment(
+    origin: np.ndarray,
+    direction: np.ndarray,
+    z_min: float,
+    z_max: float,
+    x_bounds: tuple[float, float],
+    y_bounds: tuple[float, float],
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Calcula un segmento visible del rayo recortado a la caja ampliada del detector."""
+    o = np.asarray(origin, dtype=float)
+    d = np.asarray(direction, dtype=float)
+    norm = float(np.linalg.norm(d))
+    if norm <= 1e-12:
+        return None
+    d = d / norm
+
+    low = np.array([x_bounds[0], y_bounds[0], z_min], dtype=float)
+    high = np.array([x_bounds[1], y_bounds[1], z_max], dtype=float)
+
+    t_low = -np.inf
+    t_high = np.inf
+    for axis in range(3):
+        if abs(d[axis]) < 1e-9:
+            if o[axis] < low[axis] or o[axis] > high[axis]:
+                # Fallback vertical si el rayo es horizontal fuera de la caja
+                return None
+        else:
+            t1 = (low[axis] - o[axis]) / d[axis]
+            t2 = (high[axis] - o[axis]) / d[axis]
+            t_min_a, t_max_a = (t1, t2) if t1 <= t2 else (t2, t1)
+            t_low = max(t_low, t_min_a)
+            t_high = min(t_high, t_max_a)
+
+    if t_high < t_low:
+        return None
+    return o + d * t_low, o + d * t_high
+
+
+def summarize_activated_scintillators(event_hits: list[Any]) -> list[dict[str, Any]]:
+    """Agrupa hits con señal (`n_fired > 0`) por `box_id` para no duplicar barras con 2 SiPMs."""
+    by_box: dict[int, dict[str, Any]] = {}
+    for h in event_hits:
+        nf = int(getattr(h, "n_fired", 0))
+        if nf <= 0:
+            continue
+        bid = int(h.box_id)
+        if bid not in by_box:
+            by_box[bid] = {
+                "box_id": bid,
+                "layer": str(h.layer),
+                "layer_index": int(h.layer_index),
+                "bar_index": int(h.bar_index),
+                "edep_mev": float(h.edep_mev),
+                "total_n_fired": nf,
+                "n_dark": int(getattr(h, "n_dark", 0)),
+                "min_time_ns": float(h.time_ns),
+                "n_channels": 1,
+            }
+        else:
+            rec = by_box[bid]
+            # edep_mev en Hit se guarda por barra para cada SiPM; tomar el máximo evita doble conteo
+            rec["edep_mev"] = max(rec["edep_mev"], float(h.edep_mev))
+            rec["total_n_fired"] += nf
+            rec["n_dark"] += int(getattr(h, "n_dark", 0))
+            rec["min_time_ns"] = min(rec["min_time_ns"], float(h.time_ns))
+            rec["n_channels"] += 1
+
+    items = list(by_box.values())
+    items.sort(key=lambda r: (r["layer_index"], r["bar_index"]))
+    return items
+
+
+def filter_events_by_category(events: list[Any], category: str) -> list[Any]:
+    """Filtra una lista de `Event` por una categoría semántica consistente."""
+    cat = category.lower().strip()
+    if cat == "con_senal":
+        return [e for e in events if int(e.n_hits) > 0 or int(e.total_n_fired) > 0]
+    if cat == "aceptados_ml":
+        return [e for e in events if bool(e.triggered) and bool(e.ml_passed)]
+    if cat == "rechazados_ml":
+        return [
+            e for e in events
+            if (bool(e.triggered) or int(e.n_hits) > 0) and (not bool(e.ml_passed))
+        ]
+    if cat == "cruzan_todas":
+        return [e for e in events if bool(e.crosses_all_layers)]
+    if cat == "absorbidos":
+        return [e for e in events if bool(e.stopped_in_lead) or bool(e.absorbed_in_volcano)]
+    return list(events)
+
+
+def event_category_counts(events: list[Any]) -> dict[str, int]:
+    """Calcula los conteos exactos de cada categoría de eventos para mostrar en la UI."""
+    cats = ["con_senal", "aceptados_ml", "rechazados_ml", "cruzan_todas", "absorbidos", "todos"]
+    return {cat: len(filter_events_by_category(events, cat)) for cat in cats}
+
+
+def _event_status_label(event: Any) -> str:
+    if bool(event.stopped_in_lead):
+        return "Detenido en plomo"
+    if bool(event.absorbed_in_volcano):
+        return "Absorbido en volcán"
+    if bool(event.triggered) and bool(event.ml_passed):
+        return "Aceptado (trigger + ML)"
+    if bool(event.triggered) and not bool(event.ml_passed):
+        return "Rechazado por ML (activó trigger)"
+    if int(event.n_hits) > 0 and not bool(event.ml_passed):
+        return "Rechazado por ML (señal parcial)"
+    if int(event.n_hits) > 0:
+        return "Señal parcial (sin trigger)"
+    return "No tocó el detector"
+
+
+def _add_detector_geometry_traces(
+    fig: go.Figure,
+    boxes: list[Any],
+    config: dict[str, Any],
+    hit_box_ids: set[int] | None = None,
+    has_highlight: bool = False,
+) -> tuple[float, float, float, float, float, float]:
+    """Agrega cajas del detector, placa de plomo y SiPMs a una figura Plotly 3D."""
+    hit_ids = hit_box_ids or set()
+    layer_order: list[str] = []
+    for b in boxes:
+        if b.layer not in layer_order:
+            layer_order.append(b.layer)
+    layer_color_map = {name: LAYER_COLORS[idx % len(LAYER_COLORS)] for idx, name in enumerate(layer_order)}
+    shown_layers: set[str] = set()
+    shown_hit_legend = False
+
+    for box in boxes:
+        is_hit = box.id in hit_ids
+        if is_hit:
+            color = "#EF4444"
+            opacity = 0.90
+            legend_name = "Centellador activado"
+            show_leg = not shown_hit_legend
+            shown_hit_legend = True
+        else:
+            color = layer_color_map[box.layer]
+            opacity = 0.16 if has_highlight else 0.36
+            legend_name = f"Capa {box.layer}"
+            show_leg = box.layer not in shown_layers
+            shown_layers.add(box.layer)
+
+        hover = (
+            f"<b>Capa {box.layer}</b> · Elemento #{box.bar_index}<br>"
+            f"Centro: ({box.center[0]:.1f}, {box.center[1]:.1f}, {box.center[2]:.1f}) cm<br>"
+            f"Tamaño: {box.size[0]:.1f}×{box.size[1]:.1f}×{box.size[2]:.1f} cm"
+        )
+        if is_hit:
+            hover += "<br><b>★ Activado por este evento</b>"
+
+        fig.add_trace(_cuboid_mesh(box.center, box.size, color, opacity, legend_name, hover, showlegend=show_leg))
+
+    xs = [float(b.center[0] - b.size[0] / 2.0) for b in boxes] + [float(b.center[0] + b.size[0] / 2.0) for b in boxes]
+    ys = [float(b.center[1] - b.size[1] / 2.0) for b in boxes] + [float(b.center[1] + b.size[1] / 2.0) for b in boxes]
+    zs = [float(b.center[2] - b.size[2] / 2.0) for b in boxes] + [float(b.center[2] + b.size[2] / 2.0) for b in boxes]
+    x_min, x_max = min(xs), max(xs)
+    y_min, y_max = min(ys), max(ys)
+    z_min, z_max = min(zs), max(zs)
+
+    lead_cfg = config.get("lead_shield", {})
+    if lead_cfg.get("enabled", False) and float(lead_cfg.get("thickness_cm", 0.0)) > 0:
+        lead_t = float(lead_cfg.get("thickness_cm", 2.0))
+        lead_z = float(lead_cfg.get("z_cm", 0.5 * (z_min + z_max)))
+        lead_center = np.array([0.5 * (x_min + x_max), 0.5 * (y_min + y_max), lead_z])
+        lead_size = np.array([max(x_max - x_min, 1.0), max(y_max - y_min, 1.0), lead_t])
+        fig.add_trace(
+            _cuboid_mesh(
+                lead_center,
+                lead_size,
+                color="#475569",
+                opacity=0.26,
+                name=f"Placa de plomo ({lead_t:g} cm)",
+                hovertext=f"<b>Blindaje de plomo (Pb)</b><br>Espesor: {lead_t:g} cm<br>Altura z: {lead_z:g} cm",
+                showlegend=True,
+            )
+        )
+
+    sipm_pts = [pos for b in boxes for pos in b.sipm_positions]
+    if sipm_pts:
+        arr = np.asarray(sipm_pts, dtype=float)
+        fig.add_trace(
+            go.Scatter3d(
+                x=arr[:, 0],
+                y=arr[:, 1],
+                z=arr[:, 2],
+                mode="markers",
+                marker=dict(size=2.6, color="#111827"),
+                name="Sensores SiPM",
+                hoverinfo="text",
+                text=[f"SiPM ({p[0]:.1f}, {p[1]:.1f}, {p[2]:.1f}) cm" for p in arr],
+            )
+        )
+
+    return x_min, x_max, y_min, y_max, z_min, z_max
+
+
 def make_detector_3d_figure(
     boxes: list[Any],
     config: dict[str, Any],
@@ -263,105 +469,49 @@ def make_detector_3d_figure(
     has_event = event is not None
     boxes_by_id = {b.id: b for b in boxes}
 
-    layer_order: list[str] = []
-    for b in boxes:
-        if b.layer not in layer_order:
-            layer_order.append(b.layer)
-    layer_color_map = {name: LAYER_COLORS[idx % len(LAYER_COLORS)] for idx, name in enumerate(layer_order)}
-    shown_layers: set[str] = set()
-    shown_hit_legend = False
-
-    # Centelladores
-    for box in boxes:
-        is_hit = box.id in hit_box_ids
-        if is_hit:
-            color = "#EF4444"
-            opacity = 0.88
-            legend_name = "Barra/tile impactada"
-            show_leg = not shown_hit_legend
-            shown_hit_legend = True
-        else:
-            color = layer_color_map[box.layer]
-            opacity = 0.18 if has_event else 0.55
-            legend_name = f"Capa {box.layer}"
-            show_leg = box.layer not in shown_layers
-            shown_layers.add(box.layer)
-
-        hover = (
-            f"<b>Capa {box.layer}</b> · Elemento #{box.bar_index}<br>"
-            f"Centro: ({box.center[0]:.1f}, {box.center[1]:.1f}, {box.center[2]:.1f}) cm<br>"
-            f"Tamaño: {box.size[0]:.1f}×{box.size[1]:.1f}×{box.size[2]:.1f} cm"
-        )
-        if is_hit:
-            hover += "<br><b>★ Impactada por este evento</b>"
-
-        fig.add_trace(_cuboid_mesh(box.center, box.size, color, opacity, legend_name, hover, showlegend=show_leg))
-
-    xs = [float(b.center[0] - b.size[0] / 2.0) for b in boxes] + [float(b.center[0] + b.size[0] / 2.0) for b in boxes]
-    ys = [float(b.center[1] - b.size[1] / 2.0) for b in boxes] + [float(b.center[1] + b.size[1] / 2.0) for b in boxes]
-    zs = [float(b.center[2] - b.size[2] / 2.0) for b in boxes] + [float(b.center[2] + b.size[2] / 2.0) for b in boxes]
-    x_min, x_max = min(xs), max(xs)
-    y_min, y_max = min(ys), max(ys)
-    z_min, z_max = min(zs), max(zs)
-
-    # Placa de plomo si está activa
-    lead_cfg = config.get("lead_shield", {})
-    if lead_cfg.get("enabled", False) and float(lead_cfg.get("thickness_cm", 0.0)) > 0:
-        lead_t = float(lead_cfg.get("thickness_cm", 2.0))
-        lead_z = float(lead_cfg.get("z_cm", 0.5 * (z_min + z_max)))
-        lead_center = np.array([0.5 * (x_min + x_max), 0.5 * (y_min + y_max), lead_z])
-        lead_size = np.array([max(x_max - x_min, 1.0), max(y_max - y_min, 1.0), lead_t])
-        fig.add_trace(
-            _cuboid_mesh(
-                lead_center,
-                lead_size,
-                color="#475569",
-                opacity=0.30,
-                name=f"Placa de plomo ({lead_t:g} cm)",
-                hovertext=f"<b>Blindaje de plomo (Pb)</b><br>Espesor: {lead_t:g} cm<br>Altura z: {lead_z:g} cm",
-                showlegend=True,
-            )
-        )
-
-    # SiPMs
-    sipm_pts = [pos for b in boxes for pos in b.sipm_positions]
-    if sipm_pts:
-        arr = np.asarray(sipm_pts, dtype=float)
-        fig.add_trace(
-            go.Scatter3d(
-                x=arr[:, 0],
-                y=arr[:, 1],
-                z=arr[:, 2],
-                mode="markers",
-                marker=dict(size=2.8, color="#111827"),
-                name="Sensores SiPM",
-                hoverinfo="text",
-                text=[f"SiPM ({p[0]:.1f}, {p[1]:.1f}, {p[2]:.1f}) cm" for p in arr],
-            )
-        )
+    x_min, x_max, y_min, y_max, z_min, z_max = _add_detector_geometry_traces(
+        fig, boxes, config, hit_box_ids=hit_box_ids, has_highlight=has_event
+    )
 
     if event is not None:
         z_top_plot = z_max + 10.0
         z_bot_plot = z_min - 10.0
-
-        if abs(float(event.dz)) > 1e-6:
+        seg = _clip_ray_segment(
+            np.array([event.x_cm, event.y_cm, event.z_cm]),
+            np.array([event.dx, event.dy, event.dz]),
+            z_bot_plot,
+            z_top_plot,
+            (x_min - 25.0, x_max + 25.0),
+            (y_min - 25.0, y_max + 25.0),
+        )
+        if seg is None and abs(float(event.dz)) > 1e-6:
             t_top = (z_top_plot - float(event.z_cm)) / float(event.dz)
             t_bot = (z_bot_plot - float(event.z_cm)) / float(event.dz)
             p_top = np.array([event.x_cm, event.y_cm, event.z_cm]) + t_top * np.array([event.dx, event.dy, event.dz])
             p_bot = np.array([event.x_cm, event.y_cm, event.z_cm]) + t_bot * np.array([event.dx, event.dy, event.dz])
+            seg = (p_top, p_bot)
+
+        if seg is not None:
+            p_a, p_b = seg
+            scints = summarize_activated_scintillators(event_hits or [])
+            scint_lines = (
+                "<br>".join(f"• {s['layer']} #{s['bar_index']}: {s['edep_mev']:.2f} MeV, {s['total_n_fired']} p.e." for s in scints)
+                if scints
+                else "• Ningún centellador activado"
+            )
             fig.add_trace(
                 go.Scatter3d(
-                    x=[p_top[0], p_bot[0]],
-                    y=[p_top[1], p_bot[1]],
-                    z=[p_top[2], p_bot[2]],
+                    x=[p_a[0], p_b[0]],
+                    y=[p_a[1], p_b[1]],
+                    z=[p_a[2], p_b[2]],
                     mode="lines",
                     line=dict(color=ACCENT_GREEN, width=5),
                     name="Trayectoria real del muón",
                     hoverinfo="text",
                     text=(
-                        f"<b>Muón #{event.event_id}</b><br>"
-                        f"Energía: {event.energy_gev:.2f} GeV<br>"
-                        f"θ real: {event.theta_deg:.2f}°"
+                        f"<b>Muón #{event.event_id}</b> ({_event_status_label(event)})<br>"
+                        f"Energía: {event.energy_gev:.2f} GeV · θ real: {event.theta_deg:.2f}°<br>"
+                        f"<b>Centelladores activados ({len(scints)}):</b><br>{scint_lines}"
                     ),
                 )
             )
@@ -453,10 +603,28 @@ def make_edep_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Figure:
 
     fig = go.Figure()
     fig.add_trace(
-        go.Histogram(x=valid, nbinsx=35, marker_color=ACCENT_BLUE, opacity=0.85, name="Eventos")
+        go.Histogram(
+            x=valid,
+            nbinsx=35,
+            marker_color=ACCENT_BLUE,
+            opacity=0.85,
+            name="Eventos",
+        )
     )
-    fig.add_vline(x=mean_val, line_dash="solid", line_color=ACCENT_RED, annotation_text=f"Media: {mean_val:.2f} MeV", annotation_position="top right")
-    fig.add_vline(x=med_val, line_dash="dash", line_color=ACCENT_AMBER, annotation_text=f"Mediana: {med_val:.2f} MeV", annotation_position="top left")
+    fig.add_vline(
+        x=mean_val,
+        line_dash="solid",
+        line_color=ACCENT_RED,
+        annotation_text=f"Media: {mean_val:.2f} MeV",
+        annotation_position="top right",
+    )
+    fig.add_vline(
+        x=med_val,
+        line_dash="dash",
+        line_color=ACCENT_AMBER,
+        annotation_text=f"Mediana: {med_val:.2f} MeV",
+        annotation_position="top left",
+    )
     fig.update_layout(**_base_layout("Energía depositada por evento", "Energía total [MeV]", "Cantidad de eventos"))
     return fig
 
@@ -476,7 +644,13 @@ def make_pe_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Figure:
 
     fig = go.Figure()
     fig.add_trace(
-        go.Histogram(x=positive, nbinsx=40, marker_color=ACCENT_TEAL, opacity=0.85, name="Eventos con señal (>0 p.e.)")
+        go.Histogram(
+            x=positive,
+            nbinsx=40,
+            marker_color=ACCENT_TEAL,
+            opacity=0.85,
+            name="Eventos con señal (>0 p.e.)",
+        )
     )
     fig.add_annotation(
         text=f"{pct_zero:.1f}% de eventos ({n_zero}) sin señal (no tocaron el detector)",
@@ -499,8 +673,12 @@ def make_pe_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Figure:
 def make_energy_vs_pe_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Figure:
     """Relación energía depositada vs. microceldas disparadas (verificación de linealidad)."""
     cols = _events_to_columns(events)
-    edep, pe, trig = cols["total_edep_mev"], cols["total_n_fired"], cols["triggered"]
-    eid, en, th = cols["event_id"], cols["energy_gev"], cols["theta_deg"]
+    edep = cols["total_edep_mev"]
+    pe = cols["total_n_fired"]
+    trig = cols["triggered"]
+    eid = cols["event_id"]
+    en = cols["energy_gev"]
+    th = cols["theta_deg"]
 
     mask = np.isfinite(edep) & np.isfinite(pe) & (edep > 0)
     if not np.any(mask):
@@ -515,7 +693,15 @@ def make_energy_vs_pe_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Fi
                 for i, e, t, d, p in zip(eid[m], en[m], th[m], edep[m], pe[m])
             ]
             fig.add_trace(
-                go.Scatter(x=edep[m], y=pe[m], mode="markers", marker=dict(size=6, color=color, opacity=0.72), name=label, hoverinfo="text", text=hover)
+                go.Scatter(
+                    x=edep[m],
+                    y=pe[m],
+                    mode="markers",
+                    marker=dict(size=6, color=color, opacity=0.72),
+                    name=label,
+                    hoverinfo="text",
+                    text=hover,
+                )
             )
     fig.update_layout(**_base_layout("Energía depositada vs. señal SiPM", "Energía depositada [MeV]", "Microceldas disparadas [p.e.]"))
     return fig
@@ -524,16 +710,34 @@ def make_energy_vs_pe_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Fi
 def make_theta_figure(events: list[Any] | dict[str, np.ndarray], config: dict[str, Any] | None = None) -> go.Figure:
     """Distribución angular cenital θ de todos los eventos vs. disparados + curva teórica."""
     cols = _events_to_columns(events)
-    theta, trig = cols["theta_deg"], cols["triggered"]
+    theta = cols["theta_deg"]
+    trig = cols["triggered"]
     valid = np.isfinite(theta)
     if not np.any(valid):
         return _empty_figure("Distribución angular cenital (θ)", "No hay ángulos registrados.")
 
     fig = go.Figure()
-    fig.add_trace(go.Histogram(x=theta[valid], nbinsx=30, marker_color="#94A3B8", opacity=0.55, name="Todos los muones"))
+    fig.add_trace(
+        go.Histogram(
+            x=theta[valid],
+            nbinsx=30,
+            marker_color="#94A3B8",
+            opacity=0.55,
+            name="Todos los muones",
+        )
+    )
     if np.any(valid & trig):
-        fig.add_trace(go.Histogram(x=theta[valid & trig], nbinsx=30, marker_color=ACCENT_BLUE, opacity=0.80, name="Con trigger"))
+        fig.add_trace(
+            go.Histogram(
+                x=theta[valid & trig],
+                nbinsx=30,
+                marker_color=ACCENT_BLUE,
+                opacity=0.80,
+                name="Con trigger",
+            )
+        )
 
+    # Curva teórica para flujo cósmico cos^n(θ) sin(θ)
     if config is not None and str(config.get("source", {}).get("kind", "cosmic")).lower() == "cosmic":
         n_pow = float(config["source"].get("cos_power", 2.0))
         th_vals = theta[valid]
@@ -544,9 +748,20 @@ def make_theta_figure(events: list[Any] | dict[str, np.ndarray], config: dict[st
         pdf_deg = pdf_rad * (np.pi / 180.0)
         bin_width = (t_max - t_min) / 30.0 if t_max > t_min else 1.0
         scaled = pdf_deg * th_vals.size * bin_width
-        fig.add_trace(go.Scatter(x=grid_deg, y=scaled, mode="lines", line=dict(color=ACCENT_RED, width=2.5), name=f"Teoría cos^{n_pow:g}(θ)·sin(θ)"))
+        fig.add_trace(
+            go.Scatter(
+                x=grid_deg,
+                y=scaled,
+                mode="lines",
+                line=dict(color=ACCENT_RED, width=2.5),
+                name=f"Teoría cos^{n_pow:g}(θ)·sin(θ)",
+            )
+        )
 
-    fig.update_layout(**_base_layout("Ángulo de llegada (θ = 0° es vertical)", "Ángulo cenital θ [°]", "Cantidad de eventos"), barmode="overlay")
+    fig.update_layout(
+        **_base_layout("Ángulo de llegada (θ = 0° es vertical)", "Ángulo cenital θ [°]", "Cantidad de eventos"),
+        barmode="overlay",
+    )
     return fig
 
 
@@ -607,20 +822,47 @@ def make_angular_res_figure(events: list[Any] | dict[str, np.ndarray]) -> go.Fig
     err = cols["angular_error_deg"]
     valid = err[np.isfinite(err)]
     if valid.size == 0:
-        return _empty_figure("Resolución angular (error 3D)", "No hubo suficientes eventos con ≥2 puntos en X e Y para reconstruir trazas.")
+        return _empty_figure(
+            "Resolución angular (error 3D)",
+            "No hubo suficientes eventos con ≥2 puntos en X e Y para reconstruir trazas.",
+        )
 
     mean_val = float(np.mean(valid))
     med_val = float(np.median(valid))
 
     fig = go.Figure()
-    fig.add_trace(go.Histogram(x=valid, nbinsx=30, marker_color=ACCENT_AMBER, opacity=0.85, name="Error Δψ"))
-    fig.add_vline(x=mean_val, line_dash="solid", line_color=ACCENT_RED, annotation_text=f"Media: {mean_val:.2f}°", annotation_position="top right")
-    fig.add_vline(x=med_val, line_dash="dash", line_color=PRIMARY_BLUE, annotation_text=f"Mediana: {med_val:.2f}°", annotation_position="top left")
+    fig.add_trace(
+        go.Histogram(
+            x=valid,
+            nbinsx=30,
+            marker_color=ACCENT_AMBER,
+            opacity=0.85,
+            name="Error Δψ",
+        )
+    )
+    fig.add_vline(
+        x=mean_val,
+        line_dash="solid",
+        line_color=ACCENT_RED,
+        annotation_text=f"Media: {mean_val:.2f}°",
+        annotation_position="top right",
+    )
+    fig.add_vline(
+        x=med_val,
+        line_dash="dash",
+        line_color=PRIMARY_BLUE,
+        annotation_text=f"Mediana: {med_val:.2f}°",
+        annotation_position="top left",
+    )
     fig.update_layout(**_base_layout("Precisión angular del telescopio", "Error angular 3D Δψ [°]", "Trazas reconstruidas"))
     return fig
 
 
-def make_tilt_opacity_figure(volcano_name: str, density_g_cm3: float, selected_tilt_deg: float) -> go.Figure:
+def make_tilt_opacity_figure(
+    volcano_name: str,
+    density_g_cm3: float,
+    selected_tilt_deg: float,
+) -> go.Figure:
     """Curva de espesor de roca atravesado y energía mínima vs. inclinación topográfica."""
     survey = TopographicSurvey(volcano_name=volcano_name)
     tilts = np.linspace(0.0, 25.0, 51)
@@ -631,11 +873,41 @@ def make_tilt_opacity_figure(volcano_name: str, density_g_cm3: float, selected_t
     sel_emin = calculate_rock_opacity(sel_path, density_g_cm3=density_g_cm3).min_energy_gev
 
     fig = make_subplots(specs=[[{"secondary_y": True}]])
-    fig.add_trace(go.Scatter(x=tilts, y=paths, mode="lines", name="Espesor de roca [m]", line=dict(color=PRIMARY_BLUE, width=2.5)), secondary_y=False)
-    fig.add_trace(go.Scatter(x=tilts, y=np.maximum(e_mins, 1.0), mode="lines", name="Energía mínima E_min [GeV]", line=dict(color=ACCENT_RED, width=2.5, dash="dash")), secondary_y=True)
-    fig.add_trace(go.Scatter(x=[selected_tilt_deg], y=[sel_path], mode="markers", marker=dict(size=10, color=ACCENT_AMBER, line=dict(color=PRIMARY_BLUE, width=1.5)), name="Tu ángulo elegido"), secondary_y=False)
+    fig.add_trace(
+        go.Scatter(x=tilts, y=paths, mode="lines", name="Espesor de roca [m]", line=dict(color=PRIMARY_BLUE, width=2.5)),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=tilts,
+            y=np.maximum(e_mins, 1.0),
+            mode="lines",
+            name="Energía mínima E_min [GeV]",
+            line=dict(color=ACCENT_RED, width=2.5, dash="dash"),
+        ),
+        secondary_y=True,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=[selected_tilt_deg],
+            y=[sel_path],
+            mode="markers",
+            marker=dict(size=10, color=ACCENT_AMBER, line=dict(color=PRIMARY_BLUE, width=1.5)),
+            name="Tu ángulo elegido",
+        ),
+        secondary_y=False,
+    )
     if np.isfinite(sel_emin):
-        fig.add_trace(go.Scatter(x=[selected_tilt_deg], y=[max(sel_emin, 1.0)], mode="markers", marker=dict(size=9, color=ACCENT_RED, symbol="diamond"), showlegend=False), secondary_y=True)
+        fig.add_trace(
+            go.Scatter(
+                x=[selected_tilt_deg],
+                y=[max(sel_emin, 1.0)],
+                mode="markers",
+                marker=dict(size=9, color=ACCENT_RED, symbol="diamond"),
+                showlegend=False,
+            ),
+            secondary_y=True,
+        )
 
     fig.update_layout(**_base_layout(f"Efecto de inclinar el telescopio ({volcano_name.title()})", "Inclinación sobre el horizonte [°]", height=370))
     fig.update_yaxes(title_text="Espesor de roca [m]", secondary_y=False)
@@ -656,10 +928,37 @@ def make_tof_figure(distance_cm: float, fast_output_ps: float) -> go.Figure:
     gauss_bwd = np.exp(-0.5 * ((dt + mu) / sigma) ** 2) / (sigma * np.sqrt(2.0 * np.pi))
 
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=dt, y=gauss_fwd, mode="lines", fill="tozeroy", fillcolor="rgba(21,128,61,0.22)", line=dict(color=ACCENT_GREEN, width=2.5), name=f"Desde el volcán (+{mu:.2f} ns)"))
-    fig.add_trace(go.Scatter(x=dt, y=gauss_bwd, mode="lines", fill="tozeroy", fillcolor="rgba(197,48,48,0.20)", line=dict(color=ACCENT_RED, width=2.5), name=f"Por la espalda (-{mu:.2f} ns)"))
+    fig.add_trace(
+        go.Scatter(
+            x=dt,
+            y=gauss_fwd,
+            mode="lines",
+            fill="tozeroy",
+            fillcolor="rgba(21,128,61,0.22)",
+            line=dict(color=ACCENT_GREEN, width=2.5),
+            name=f"Desde el volcán (+{mu:.2f} ns)",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=dt,
+            y=gauss_bwd,
+            mode="lines",
+            fill="tozeroy",
+            fillcolor="rgba(197,48,48,0.20)",
+            line=dict(color=ACCENT_RED, width=2.5),
+            name=f"Por la espalda (-{mu:.2f} ns)",
+        )
+    )
     fig.add_vline(x=0.0, line_dash="dot", line_color="#475569", annotation_text="Corte Δt = 0", annotation_position="top")
-    fig.update_layout(**_base_layout(f"Separación Tiempo de Vuelo (ToF): {n_sigmas:.1f}σ", "Δt = t_trasera − t_frontal [ns]", "Densidad de probabilidad", height=370))
+    fig.update_layout(
+        **_base_layout(
+            f"Separación Tiempo de Vuelo (ToF): {n_sigmas:.1f}σ",
+            "Δt = t_trasera − t_frontal [ns]",
+            "Densidad de probabilidad",
+            height=370,
+        )
+    )
     return fig
 
 
@@ -673,22 +972,49 @@ def make_exposure_figure(
     """Precisión relativa en densidad δρ/ρ [%] frente a meses de campaña."""
     months_grid = np.linspace(1.0, 24.0, 47)
     fig = go.Figure()
+
     panel_options = sorted({1, 2, 4, int(selected_panels)})
     colors = {1: "#64748B", 2: ACCENT_BLUE, 4: ACCENT_TEAL}
 
     for n_pan in panel_options:
         est = ModularExposureEstimator(panel_area_m2=1.0, n_panels=n_pan)
         precs = [
-            est.estimate_counts(rock_path_m, float(m) * 30.4375, solid_angle_sr=solid_angle_sr, density_g_cm3=density_g_cm3)["density_precision_pct"]
+            est.estimate_counts(rock_path_m, float(m) * 30.4375, solid_angle_sr=solid_angle_sr, density_g_cm3=density_g_cm3)[
+                "density_precision_pct"
+            ]
             for m in months_grid
         ]
-        fig.add_trace(go.Scatter(x=months_grid, y=precs, mode="lines", name=f"{n_pan} panel{'es' if n_pan > 1 else ''} ({n_pan} m²)", line=dict(color=colors.get(n_pan, ACCENT_AMBER), width=2.5)))
+        fig.add_trace(
+            go.Scatter(
+                x=months_grid,
+                y=precs,
+                mode="lines",
+                name=f"{n_pan} panel{'es' if n_pan > 1 else ''} ({n_pan} m²)",
+                line=dict(color=colors.get(n_pan, ACCENT_AMBER), width=2.5),
+            )
+        )
 
-    sel_res = ModularExposureEstimator(panel_area_m2=1.0, n_panels=int(selected_panels)).estimate_counts(
+    sel_est = ModularExposureEstimator(panel_area_m2=1.0, n_panels=int(selected_panels))
+    sel_res = sel_est.estimate_counts(
         rock_path_m, float(selected_months) * 30.4375, solid_angle_sr=solid_angle_sr, density_g_cm3=density_g_cm3
     )
-    fig.add_trace(go.Scatter(x=[selected_months], y=[sel_res["density_precision_pct"]], mode="markers", marker=dict(size=11, color=ACCENT_AMBER, line=dict(color=PRIMARY_BLUE, width=1.5)), name="Tu campaña elegida"))
-    fig.update_layout(**_base_layout("Precisión estadística en densidad vs. tiempo", "Meses de toma de datos", "Incertidumbre relativa δρ/ρ [%]", height=370))
+    fig.add_trace(
+        go.Scatter(
+            x=[selected_months],
+            y=[sel_res["density_precision_pct"]],
+            mode="markers",
+            marker=dict(size=11, color=ACCENT_AMBER, line=dict(color=PRIMARY_BLUE, width=1.5)),
+            name="Tu campaña elegida",
+        )
+    )
+    fig.update_layout(
+        **_base_layout(
+            "Precisión estadística en densidad vs. tiempo",
+            "Meses de toma de datos",
+            "Incertidumbre relativa δρ/ρ [%]",
+            height=370,
+        )
+    )
     fig.update_yaxes(rangemode="tozero")
     return fig
 
@@ -696,11 +1022,31 @@ def make_exposure_figure(
 def make_gravimetry_figure(density_contrast: float, radius_m: float, depth_m: float) -> go.Figure:
     """Perfil de anomalía gravimétrica sobre una cámara magmática esférica."""
     offsets = np.linspace(-3000.0, 3000.0, 121)
-    anomalies = [GravimetryCoupling.sphere_anomaly_mgal(density_contrast, radius_m, depth_m, offset_m=float(x)) for x in offsets]
+    anomalies = [
+        GravimetryCoupling.sphere_anomaly_mgal(density_contrast, radius_m, depth_m, offset_m=float(x))
+        for x in offsets
+    ]
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=offsets / 1000.0, y=anomalies, mode="lines", fill="tozeroy", fillcolor="rgba(43,108,176,0.16)", line=dict(color=PRIMARY_BLUE, width=2.5), name="Δg esférica"))
+    fig.add_trace(
+        go.Scatter(
+            x=offsets / 1000.0,
+            y=anomalies,
+            mode="lines",
+            fill="tozeroy",
+            fillcolor="rgba(43,108,176,0.16)",
+            line=dict(color=PRIMARY_BLUE, width=2.5),
+            name="Δg esférica",
+        )
+    )
     fig.add_hline(y=0.0, line_dash="dot", line_color="#64748B")
-    fig.update_layout(**_base_layout("Perfil gravimétrico de cámara magmática profunda", "Distancia horizontal al eje del volcán [km]", "Anomalía gravimétrica Δg [mGal]", height=370))
+    fig.update_layout(
+        **_base_layout(
+            "Perfil gravimétrico de cámara magmática profunda",
+            "Distancia horizontal al eje del volcán [km]",
+            "Anomalía gravimétrica Δg [mGal]",
+            height=370,
+        )
+    )
     return fig
 
 
@@ -718,11 +1064,38 @@ def make_scan_figure(scan_data: dict[str, Any]) -> go.Figure:
 
     fig = make_subplots(specs=[[{"secondary_y": True}]])
     if any(r is not None for r in rates):
-        fig.add_trace(go.Scatter(x=vals, y=[r if r is not None else np.nan for r in rates], error_y=dict(type="data", array=rate_errs, visible=True), mode="lines+markers", name="Tasa de detección [Hz]", line=dict(color=PRIMARY_BLUE, width=2.5), marker=dict(size=8)), secondary_y=False)
+        fig.add_trace(
+            go.Scatter(
+                x=vals,
+                y=[r if r is not None else np.nan for r in rates],
+                error_y=dict(type="data", array=rate_errs, visible=True),
+                mode="lines+markers",
+                name="Tasa de detección [Hz]",
+                line=dict(color=PRIMARY_BLUE, width=2.5),
+                marker=dict(size=8),
+            ),
+            secondary_y=False,
+        )
     if any(a is not None for a in res_deg):
-        fig.add_trace(go.Scatter(x=vals, y=[a if a is not None else np.nan for a in res_deg], mode="lines+markers", name="Resolución angular [°]", line=dict(color=ACCENT_AMBER, width=2.5, dash="dash"), marker=dict(size=8, symbol="diamond")), secondary_y=True)
+        fig.add_trace(
+            go.Scatter(
+                x=vals,
+                y=[a if a is not None else np.nan for a in res_deg],
+                mode="lines+markers",
+                name="Resolución angular [°]",
+                line=dict(color=ACCENT_AMBER, width=2.5, dash="dash"),
+                marker=dict(size=8, symbol="diamond"),
+            ),
+            secondary_y=True,
+        )
 
-    fig.update_layout(**_base_layout(f"Compromiso diseño: Tasa vs. Nitidez al variar '{param}'", param, height=410))
+    fig.update_layout(
+        **_base_layout(
+            f"Compromiso diseño: Tasa vs. Nitidez al variar '{param}'",
+            param,
+            height=410,
+        )
+    )
     fig.update_yaxes(title_text="Tasa estimada [Hz]", secondary_y=False)
     fig.update_yaxes(title_text="Error angular medio [°] (menor = más nítido)", secondary_y=True)
     return fig
@@ -731,14 +1104,16 @@ def make_scan_figure(scan_data: dict[str, Any]) -> go.Figure:
 def explain_summary_plain_language(summary: dict[str, Any], config: dict[str, Any]) -> list[str]:
     """Genera 3–5 frases claras en español llano interpretando el resultado de la simulación."""
     notes: list[str] = []
+
     n_ev = int(summary.get("n_events", 0))
     n_trig = int(summary.get("n_triggered", 0))
     n_cross = int(summary.get("n_cross_all_layers", 0))
     rate = summary.get("weighted_rate_hz")
     if rate is not None:
+        per_min = float(rate) * 60.0
         notes.append(
             f"**Ritmo de detección:** en la vida real, este telescopio captaría aproximadamente "
-            f"**{rate:.2f} muones por segundo** (~**{float(rate) * 60.0:.0f} por minuto**). De {n_ev} muones simulados, "
+            f"**{rate:.2f} muones por segundo** (~**{per_min:.0f} por minuto**). De {n_ev} muones simulados, "
             f"{n_cross} atravesaron todas las capas y **{n_trig}** activaron el trigger."
         )
     else:
@@ -747,31 +1122,58 @@ def explain_summary_plain_language(summary: dict[str, Any], config: dict[str, An
             f"**{n_trig}** activaron el trigger ({n_cross} cruzaron todas las capas)."
         )
 
+    # Linealidad / saturación SiPM
     mean_pe = summary.get("mean_n_fired_per_channel")
     n_cells = int(config.get("sipm", {}).get("microcells", 18980))
     if mean_pe is not None and n_cells > 0:
         occ_pct = 100.0 * float(mean_pe) / n_cells
-        estado = "en régimen **totalmente lineal** (sin saturación)" if occ_pct < 15.0 else ("con **buen margen dinámico**" if occ_pct < 40.0 else "cerca de la **saturación**; conviene revisar la ganancia o el acoplamiento")
-        notes.append(f"**Salud del sensor SiPM:** cada canal disparó en promedio **{mean_pe:.0f} de {n_cells:,} microceldas** ({occ_pct:.1f}% de ocupación), operando {estado}.")
+        if occ_pct < 15.0:
+            estado = "en régimen **totalmente lineal** (sin saturación)"
+        elif occ_pct < 40.0:
+            estado = "con **buen margen dinámico**"
+        else:
+            estado = "cerca de la **saturación**; conviene revisar la ganancia o el acoplamiento"
+        notes.append(
+            f"**Salud del sensor SiPM:** cada canal disparó en promedio **{mean_pe:.0f} de {n_cells:,} microceldas** "
+            f"({occ_pct:.1f}% de ocupación), operando {estado}."
+        )
 
+    # Resolución angular
     ang = summary.get("mean_angular_resolution_deg")
     if ang is not None:
-        calidad = "muy buena nitidez para distinguir detalles finos del volcán" if ang < 5.0 else ("nitidez intermedia (subir la separación entre capas la mejora)" if ang < 10.0 else "imagen algo borrosa; prueba aumentar la separación entre capas (`layer_gap`)")
-        notes.append(f"**Nitidez angular:** el error medio al reconstruir de dónde vino cada muón fue de **{ang:.2f}°**, lo que da {calidad}.")
+        if ang < 5.0:
+            calidad = "muy buena nitidez para distinguir detalles finos del volcán"
+        elif ang < 10.0:
+            calidad = "nitidez intermedia (subir la separación entre capas la mejora)"
+        else:
+            calidad = "imagen algo borrosa; prueba aumentar la separación entre capas (`layer_gap`)"
+        notes.append(
+            f"**Nitidez angular:** el error medio al reconstruir de dónde vino cada muón fue de "
+            f"**{ang:.2f}°**, lo que da {calidad}."
+        )
 
+    # Filtros avanzados
+    n_lead = int(summary.get("n_stopped_in_lead", 0))
+    n_ml = int(summary.get("n_rejected_by_ml", 0))
+    n_volc = int(summary.get("n_absorbed_in_volcano", 0))
+    n_tof = int(summary.get("n_rejected_by_tof", 0))
     partes = []
-    if int(summary.get("n_stopped_in_lead", 0)) > 0:
-        partes.append(f"{int(summary['n_stopped_in_lead'])} frenados por el plomo")
-    if int(summary.get("n_rejected_by_ml", 0)) > 0:
-        partes.append(f"{int(summary['n_rejected_by_ml'])} descartados por la red neuronal (ML)")
-    if int(summary.get("n_absorbed_in_volcano", 0)) > 0:
-        partes.append(f"{int(summary['n_absorbed_in_volcano'])} absorbidos por la roca del volcán")
-    if int(summary.get("n_rejected_by_tof", 0)) > 0:
-        partes.append(f"{int(summary['n_rejected_by_tof'])} rechazados por entrar de espalda (ToF)")
+    if n_lead > 0:
+        partes.append(f"{n_lead} frenados por el plomo")
+    if n_ml > 0:
+        partes.append(f"{n_ml} descartados por la red neuronal (ML)")
+    if n_volc > 0:
+        partes.append(f"{n_volc} absorbidos por la roca del volcán")
+    if n_tof > 0:
+        partes.append(f"{n_tof} rechazados por entrar de espalda (ToF)")
     if partes:
         notes.append("**Filtros de limpieza activos:** " + ", ".join(partes) + ".")
     else:
-        notes.append("**Filtros de limpieza:** ningún evento requirió rechazo por plomo/ML/ToF en esta muestra (activa el modo volcán o la radiación ambiental para ver su efecto).")
+        notes.append(
+            "**Filtros de limpieza:** ningún evento requirió rechazo por plomo/ML/ToF en esta muestra "
+            "(activa el modo volcán o la radiación ambiental para ver su efecto)."
+        )
+
     return notes
 
 
@@ -780,6 +1182,7 @@ def list_saved_runs(results_dir: str | Path = "results") -> list[dict[str, Any]]
     base = Path(results_dir)
     if not base.exists():
         return []
+
     runs: list[dict[str, Any]] = []
     for summary_path in base.glob("*/summary.json"):
         try:
@@ -801,3 +1204,221 @@ def list_saved_runs(results_dir: str | Path = "results") -> list[dict[str, Any]]
         )
     runs.sort(key=lambda item: item["mtime"], reverse=True)
     return runs
+
+
+def make_multi_track_3d_figure(
+    boxes: list[Any],
+    config: dict[str, Any],
+    events: list[Any],
+    hits: list[Any],
+    max_tracks: int = 40,
+    highlighted_event_id: int | None = None,
+) -> go.Figure:
+    """Visor 3D multi-traza: permite hover/clic en cada traza para ver los centelladores activados."""
+    fig = go.Figure()
+    if not boxes:
+        return _empty_figure("Telescopio 3D", "No hay capas configuradas en el detector.", height=500)
+
+    boxes_by_id = {b.id: b for b in boxes}
+    hits_by_event: dict[int, list[Any]] = {}
+    for h in hits:
+        hits_by_event.setdefault(int(h.event_id), []).append(h)
+
+    highlighted_event = None
+    highlighted_hits: list[Any] = []
+    if highlighted_event_id is not None:
+        for e in events:
+            if int(e.event_id) == int(highlighted_event_id):
+                highlighted_event = e
+                highlighted_hits = hits_by_event.get(int(highlighted_event_id), [])
+                break
+
+    hit_box_ids = {int(h.box_id) for h in highlighted_hits if int(h.n_fired) > 0}
+    x_min, x_max, y_min, y_max, z_min, z_max = _add_detector_geometry_traces(
+        fig,
+        boxes,
+        config,
+        hit_box_ids=hit_box_ids,
+        has_highlight=(highlighted_event is not None),
+    )
+
+    # Priorizar eventos con señal y asegurar que el resaltado siempre aparezca
+    ordered = sorted(
+        events,
+        key=lambda e: (
+            0 if (highlighted_event_id is not None and int(e.event_id) == int(highlighted_event_id)) else 1,
+            0 if bool(e.triggered) else 1,
+            0 if int(e.n_hits) > 0 else 1,
+            int(e.event_id),
+        ),
+    )
+    selected = ordered[: max(1, int(max_tracks))]
+
+    z_top_plot = z_max + 8.0
+    z_bot_plot = z_min - 8.0
+    x_bounds = (x_min - 20.0, x_max + 20.0)
+    y_bounds = (y_min - 20.0, y_max + 20.0)
+
+    shown_status: set[str] = set()
+    n_drawn = 0
+    for ev in selected:
+        eid = int(ev.event_id)
+        is_hl = highlighted_event_id is not None and eid == int(highlighted_event_id)
+        ev_hits = hits_by_event.get(eid, [])
+        seg = _clip_ray_segment(
+            np.array([ev.x_cm, ev.y_cm, ev.z_cm]),
+            np.array([ev.dx, ev.dy, ev.dz]),
+            z_bot_plot,
+            z_top_plot,
+            x_bounds,
+            y_bounds,
+        )
+        if seg is None:
+            continue
+
+        p_a, p_b = seg
+        ts = np.linspace(0.0, 1.0, 9)
+        pts = p_a[None, :] + ts[:, None] * (p_b - p_a)[None, :]
+
+        if is_hl:
+            color, width, opacity, leg_group = "#F59E0B", 7, 1.0, "Traza seleccionada"
+        elif bool(ev.stopped_in_lead) or bool(ev.absorbed_in_volcano):
+            color, width, opacity, leg_group = "#7C3AED", 2.5, 0.72, "Absorbida (Pb/Volcán)"
+        elif bool(ev.triggered) and bool(ev.ml_passed):
+            color, width, opacity, leg_group = ACCENT_GREEN, 3.0, 0.78, "Aceptada (Trigger + ML)"
+        elif not bool(ev.ml_passed) and (bool(ev.triggered) or int(ev.n_hits) > 0):
+            color, width, opacity, leg_group = "#DC2626", 3.5, 0.85, "Rechazada por ML"
+        else:
+            color, width, opacity, leg_group = "#94A3B8", 1.8, 0.45, "Sin trigger"
+
+        show_leg = leg_group not in shown_status
+        shown_status.add(leg_group)
+
+        scints = summarize_activated_scintillators(ev_hits)
+        if scints:
+            scint_txt = "<br>".join(
+                f"• {s['layer']} #{s['bar_index']}: {s['edep_mev']:.2f} MeV, {s['total_n_fired']} p.e."
+                for s in scints[:8]
+            )
+            if len(scints) > 8:
+                scint_txt += f"<br>… (+{len(scints) - 8} más)"
+        else:
+            scint_txt = "• Ningún centellador activado"
+
+        hover_txt = (
+            f"<b>Muón #{eid}</b> — {_event_status_label(ev)}<br>"
+            f"Energía: {ev.energy_gev:.2f} GeV · θ real: {ev.theta_deg:.1f}°<br>"
+            f"P(muón ML): {ev.ml_muon_prob:.2f} · Total: {ev.total_n_fired:,} p.e.<br>"
+            f"<b>Centelladores activados ({len(scints)}):</b><br>{scint_txt}<br>"
+            f"<i>Haz clic para resaltar y fijar</i>"
+        )
+
+        fig.add_trace(
+            go.Scatter3d(
+                x=pts[:, 0],
+                y=pts[:, 1],
+                z=pts[:, 2],
+                mode="lines+markers",
+                line=dict(color=color, width=width),
+                marker=dict(size=2.0 if not is_hl else 3.2, color=color, opacity=0.05 if not is_hl else 0.85),
+                opacity=opacity,
+                name=leg_group,
+                legendgroup=leg_group,
+                showlegend=show_leg,
+                customdata=[eid] * len(pts),
+                hoverinfo="text",
+                hovertext=[hover_txt] * len(pts),
+            )
+        )
+        n_drawn += 1
+
+    # Puntos de impacto y traza reconstruida del evento resaltado
+    if highlighted_event is not None:
+        active_hits = [h for h in highlighted_hits if int(h.n_fired) > 0]
+        if active_hits:
+            fig.add_trace(
+                go.Scatter3d(
+                    x=[float(h.x_cm) for h in active_hits],
+                    y=[float(h.y_cm) for h in active_hits],
+                    z=[float(h.z_cm) for h in active_hits],
+                    mode="markers",
+                    marker=dict(size=6.5, color="#F59E0B", symbol="diamond", line=dict(color="#111827", width=1)),
+                    name="Impactos del evento resaltado",
+                    hoverinfo="text",
+                    text=[
+                        f"<b>Hit {h.layer} #{h.bar_index}</b><br>{h.edep_mev:.2f} MeV · {h.n_fired} p.e. · {h.time_ns:.2f} ns"
+                        for h in active_hits
+                    ],
+                )
+            )
+        track = reconstruct_track(highlighted_hits, boxes_by_id)
+        if track is not None:
+            fig.add_trace(
+                go.Scatter3d(
+                    x=[track.x0_cm + track.mx * z_top_plot, track.x0_cm + track.mx * z_bot_plot],
+                    y=[track.y0_cm + track.my * z_top_plot, track.y0_cm + track.my * z_bot_plot],
+                    z=[z_top_plot, z_bot_plot],
+                    mode="lines",
+                    line=dict(color=ACCENT_RED, width=4, dash="dash"),
+                    name="Traza reconstruida",
+                    hoverinfo="text",
+                    text=f"<b>Ajuste lineal</b><br>θ reco: {track.theta_deg:.2f}°<br>χ²: {track.chi2:.2f}",
+                )
+            )
+
+    title = f"Visor 3D — {n_drawn} traza(s) visibles"
+    if highlighted_event is not None:
+        title += f" · Resaltado: Muón #{highlighted_event.event_id}"
+
+    fig.update_layout(
+        title=dict(text=title, font=dict(size=15, color=PRIMARY_BLUE)),
+        height=520,
+        template="plotly_white",
+        margin=dict(l=0, r=0, t=44, b=0),
+        legend=dict(orientation="h", yanchor="top", y=-0.02, xanchor="center", x=0.5),
+        scene=dict(
+            xaxis_title="X [cm]",
+            yaxis_title="Y [cm]",
+            zaxis_title="Z [cm]",
+            aspectmode="data",
+            bgcolor="#F8FAFC",
+            camera=dict(eye=dict(x=1.55, y=-1.55, z=0.85)),
+        ),
+    )
+    return fig
+
+
+def build_history_row(entry: dict[str, Any]) -> dict[str, Any]:
+    """Convierte una corrida del historial de sesión en una fila legible para tabla comparativa."""
+    cfg = entry["config"]
+    s = entry["summary"]
+    layers = cfg.get("detector", {}).get("layers", [])
+    gap = abs(float(layers[1]["z_cm"]) - float(layers[0]["z_cm"])) if len(layers) >= 2 else 0.0
+    flags = []
+    if cfg.get("sipm", {}).get("noise_enabled", True):
+        flags.append("SiPM")
+    if cfg.get("environmental_background", {}).get("enabled", False):
+        flags.append("Env")
+    if cfg.get("lead_shield", {}).get("enabled", False):
+        flags.append("Pb")
+    if cfg.get("ml_filter", {}).get("enabled", False):
+        flags.append("ML")
+    if cfg.get("volcano_mode", {}).get("enabled", False):
+        flags.append("Volcán")
+
+    rate = s.get("weighted_rate_hz")
+    ang = s.get("mean_angular_resolution_deg")
+    return {
+        "Ref": "⭐" if entry.get("is_reference") else "",
+        "ID": f"#{entry['run_id']}",
+        "Hora": entry["timestamp"],
+        "Escenario": entry["label"],
+        "Muones": s.get("n_events"),
+        "Gap [cm]": round(gap, 1),
+        "Modelo": str(cfg.get("energy_loss", {}).get("model", "n/a")),
+        "Activos": ", ".join(flags) if flags else "Ideal",
+        "Triggers": s.get("n_triggered"),
+        "Rech. ML": s.get("n_rejected_by_ml", 0),
+        "Tasa [Hz]": round(float(rate), 3) if rate is not None else None,
+        "Res. [°]": round(float(ang), 2) if ang is not None else None,
+    }

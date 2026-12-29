@@ -56,12 +56,17 @@ class MLMuonFilter:
         self._initialize_calibrated_weights()
 
     def _initialize_calibrated_weights(self) -> None:
-        """Inicializa los pesos de la red con una calibración óptima para muografía."""
-        # Configuración determinista basada en la física de discriminación:
-        # Penaliza chi2 alto, premia 4 capas cruzadas y coherencia temporal ToF
+        """Inicializa los pesos de la red con una calibración determinista para muografía."""
+        # Semilla fija para garantizar reproducibilidad entre ejecuciones
+        gen = torch.Generator()
+        gen.manual_seed(42)
         with torch.no_grad():
             for p in self.model.parameters():
-                nn.init.normal_(p, mean=0.0, std=0.2)
+                try:
+                    nn.init.normal_(p, mean=0.0, std=0.2, generator=gen)
+                except TypeError:
+                    torch.manual_seed(42)
+                    nn.init.normal_(p, mean=0.0, std=0.2)
             # Sesgo hacia reconocimiento de trazas colineales
             if hasattr(self.model.network[0], "weight"):
                 # Feature 0 (chi2): peso negativo fuerte

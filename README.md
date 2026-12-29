@@ -3,7 +3,7 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-48%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-52%20passed-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
 ---
@@ -39,7 +39,13 @@ python -m pytest -q
 
 ### Interactive Web App (Streamlit + Plotly)
 
-An interactive 5-tab web application (`app.py`) lets users configure scenarios, rotate the 3D telescope, inspect individual events, run analytical volcano planning (opacity, ToF separation, exposure time, gravimetry), execute design sweeps, compare saved runs, and browse the glossary and verified bibliography.
+A dual-mode interactive web application (`app.py`) lets both newcomers and experienced researchers explore volcanic muography visually:
+
+- **Book Mode (Guided):** 5 interactive chapters with progress bar and *Previous / Next* navigation covering cosmic-ray muons, scintillator/SiPM zoom, a live 300-muon demo, noise suppression (cold, Pb shield, ToF, ML), and Cotopaxi campaign exposure planning.
+- **Lab Mode (Free):** Clean initial workspace showing **3 KPIs**, the **3D Viewer**, and a segmented bottom panel bar (default: *Clean View*) that expands on demand into *Interpretation*, *Plots*, *Session History*, *Volcanic Planner*, *Design Scans*, *Saved Runs*, *Save / Export*, and *Glossary & Bibliography*.
+- **Session Configuration History:** Tracks every run in the current session with an automatic comparison table, one-click **Restore configuration**, and **⭐ Reference** selection showing live `Δ` deltas on the main KPIs.
+- **Multi-Track & Single-Event 3D Viewer:** Toggle between *All tracks together* (color-coded by status; hover or click any track to inspect and illuminate all activated scintillators) and *Inspect 1 event* with live category counters (including ML-rejected events).
+- **Physics Fixes:** Deterministic PyTorch ML weight initialization (`muontoy/ml.py`) and realistic high-energy volcanic preset spectra (`150–6,000 GeV` for 800 m tilt, `1–15 TeV` for 2.5 km base).
 
 ```bash
 # Direct launch
@@ -100,7 +106,7 @@ python scripts/analyze_run.py --dir results/default
 
 ```bash
 python -m pytest -q
-# 48 passed
+# 52 passed
 ```
 
 The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, and end-to-end smoke runs.
@@ -144,7 +150,7 @@ toymc-muon/
 │   ├── ui_plots.py                 # Presets, helpers & Plotly figures
 │   └── volcano.py                  # Quasi-horizontal muography & ToF mode
 ├── scripts/                        # Helper CLI & PDF report generators
-├── tests/                          # 48 automated pytest unit/physics/UI tests
+├── tests/                          # 52 automated pytest unit/physics/UI tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher
