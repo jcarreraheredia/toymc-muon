@@ -140,11 +140,13 @@ def test_apptest_scan_invalid_input_and_history_cap() -> None:
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
     at.run()
     assert not at.exception
+    assert any("Altitud de la estación" in s.label for s in at.sidebar.slider)
 
     # Switch to scan panel and enter invalid non-numeric values
     at.session_state["active_panel"] = "Barridos (Zoom)"
     at.run()
     assert not at.exception
+    assert any("Altitud de la estación" in s.label for s in at.sidebar.slider)
 
     # Enter invalid text in values input and click Barrer
     val_inputs = [ti for ti in at.text_input if ti.label == "Valores"]

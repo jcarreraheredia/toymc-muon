@@ -162,6 +162,7 @@ def simulate(
     lead_shield = LeadShield(config.get("lead_shield", {}))
     ml_filter = MLMuonFilter(config.get("ml_filter", {}))
     env_config = config.get("environmental_background", {})
+    altitude_m = float(muons.get("altitude_m", config.get("source", {}).get("altitude_m", 0.0)))
 
     volcano_cfg = config.get("volcano_mode", {})
     volcano_enabled = bool(volcano_cfg.get("enabled", False))
@@ -457,6 +458,7 @@ def simulate(
                 config=env_config,
                 rng=rng,
                 lead_shield_attenuation=lead_shield,
+                altitude_m=altitude_m,
             )
             for g in gamma_impacts:
                 g_box = g["box"]
@@ -673,6 +675,9 @@ def simulate(
         "seed": seed,
         "source_kind": source_kind,
         "flux_model": str(config["source"].get("flux_model", "cos_power")).lower(),
+        "altitude_m": float(altitude_m),
+        "altitude_muon_factor": float(muons.get("altitude_muon_factor", 1.0)),
+        "altitude_em_factor": float(muons.get("altitude_em_factor", 1.0)),
         "material": material.name,
         "layers": [
             {

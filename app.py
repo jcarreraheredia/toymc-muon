@@ -39,6 +39,11 @@ from muontoy.output import save_run
 from muontoy.scan import run_scan
 from muontoy.simulate import simulate
 from muontoy.sipm import effective_dcr_hz
+from muontoy.source import (
+    altitude_em_background_factor,
+    altitude_muon_flux_factor,
+    altitude_overburden_g_cm2,
+)
 from muontoy.ui_plots import (
     ACCENT_AMBER,
     ACCENT_BLUE,
@@ -352,6 +357,7 @@ def _sync_sidebar_from_config(preset_key: str, cfg: dict[str, Any], include_pres
         st.session_state["sb_width"] = float(first.get("tile_size_cm", [10.0, 10.0])[0])
         st.session_state["sb_pitch"] = float(first.get("pitch_cm", [10.2, 10.2])[0])
     st.session_state["sb_cos_power"] = float(np.clip(cfg.get("source", {}).get("cos_power", 2.0), 0.0, 12.0))
+    st.session_state["sb_altitude_m"] = float(np.clip(cfg.get("source", {}).get("altitude_m", 0.0), 0.0, 6000.0))
     st.session_state["sb_seed"] = int(cfg.get("run", {}).get("seed", 12345))
     st.session_state["sb_temp"] = float(np.clip(cfg.get("sipm", {}).get("temperature_c", 21.0), -20.0, 45.0))
     st.session_state["sb_thresh"] = float(np.clip(cfg.get("trigger", {}).get("threshold_pe", 10.0), 1.0, 100.0))
@@ -701,9 +707,25 @@ def _build_lab_sidebar(presets: dict[str, dict[str, Any]]) -> tuple[dict[str, An
         key="sb_loss_model",
         format_func=lambda m: {"landau": "Landau (realista)", "gaussian": "Gaussiano", "constant": "Constante"}[m],
     )
+    altitude_m = float(
+        st.sidebar.slider(
+            "Altitud de la estación [m s.n.m.]",
+            0.0,
+            6000.0,
+            step=50.0,
+            key="sb_altitude_m",
+            help="0 m = nivel del mar · 2 850 m = Quito · 4 500 m = ladera Cotopaxi.",
+        )
+    )
+    st.sidebar.caption(
+        f"Atmósfera: **{altitude_overburden_g_cm2(altitude_m):.0f} g/cm²** · "
+        f"Flujo μ (3 GeV): **×{altitude_muon_flux_factor(altitude_m, 3.0):.2f}** · "
+        f"Fondo EM suave: **×{altitude_em_background_factor(altitude_m):.2f}**"
+    )
 
     cfg = copy.deepcopy(presets[preset_key]["config"])
     cfg.setdefault("energy_loss", {})["model"] = loss_model
+    cfg.setdefault("source", {})["altitude_m"] = altitude_m
 
     # Expander 1: Filtros (cerrado por defecto)
     with st.sidebar.expander("Filtros (SiPM, ambiente, plomo, ML, volcán)", expanded=False):
@@ -1119,12 +1141,21 @@ def _render_volcano_planner() -> None:
         months = st.slider("Duración de campaña [meses]", 1.0, 24.0, 6.0, 1.0)
     with r2c3:
         temp_mtn = st.slider("Temperatura en montaña [°C]", -15.0, 25.0, -5.0, 1.0)
+        volc_alt_m = st.slider(
+            "Altitud de estación [m s.n.m.]",
+            0.0,
+            6000.0,
+            4500.0,
+            50.0,
+            key="volc_altitude_m",
+            help="Ej.: Quito ~2 850 m, Refugio José Ribas (Cotopaxi) ~4 864 m.",
+        )
 
     opacity = calculate_rock_opacity(rock_path_m, density_g_cm3=density)
     tof = TimeOfFlightFilter(distance_layers_cm=tof_dist_cm, sigma_timing_ps=fast_ps)
     n_sigmas = (2.0 * tof.expected_tof_ns) / tof.sigma_tof_ns
     exp_res = ModularExposureEstimator(panel_area_m2=1.0, n_panels=n_panels).estimate_counts(
-        rock_path_m, months * 30.4375, solid_angle_sr=0.15, density_g_cm3=density
+        rock_path_m, months * 30.4375, solid_angle_sr=0.15, density_g_cm3=density, altitude_m=volc_alt_m
     )
     dcr_mtn = effective_dcr_hz({"dcr_hz": 1_200_000.0, "temperature_c": temp_mtn}) / 1000.0
 
@@ -1200,7 +1231,7 @@ def _render_volcano_planner() -> None:
         st.plotly_chart(make_tof_figure(tof_dist_cm, fast_ps), width="stretch")
         st.caption("La separación entre las campanas forward (+Δt) y backward (−Δt) permite rechazar muones que entran por la espalda del detector.")
     with t_exp:
-        st.plotly_chart(make_exposure_figure(rock_path_m, density, 0.15, n_panels, months), width="stretch")
+        st.plotly_chart(make_exposure_figure(rock_path_m, density, 0.15, n_panels, months, altitude_m=volc_alt_m), width="stretch")
         st.caption("Aumentar el área modular (1, 2 o 4 m²) o el tiempo de campaña reduce la incertidumbre estadística en densidad.")
     with t_grav:
         gc1, gc2, gc3 = st.columns(3)

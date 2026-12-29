@@ -218,12 +218,17 @@ class ModularExposureEstimator:
         exposure_days: float,
         solid_angle_sr: float = 0.15,
         density_g_cm3: float = 2.65,
+        altitude_m: float = 0.0,
     ) -> dict[str, float]:
         """Calcula el número de muones transmitidos detectados y la precisión de densidad alcanzada."""
+        from .source import altitude_muon_flux_factor
+
         opacity = calculate_rock_opacity(path_length_m, density_g_cm3=density_g_cm3)
 
-        # Flujo base casi horizontal de cielo abierto ~ 20-30 muones / (m² sr s)
-        base_open_sky_flux_per_s_sr_m2 = 25.0
+        # Flujo base casi horizontal de cielo abierto ~ 20-30 muones / (m² sr s), escalado por altitud
+        e_eff = opacity.min_energy_gev if np.isfinite(opacity.min_energy_gev) else 1000.0
+        alt_factor = float(altitude_muon_flux_factor(altitude_m, max(e_eff, 3.0)))
+        base_open_sky_flux_per_s_sr_m2 = 25.0 * alt_factor
         transmitted_flux_per_s_sr_m2 = base_open_sky_flux_per_s_sr_m2 * opacity.transmitted_fraction
 
         exposure_seconds = exposure_days * 86400.0
@@ -245,6 +250,7 @@ class ModularExposureEstimator:
             "exposure_days": float(exposure_days),
             "exposure_months": float(exposure_days / 30.4375),
             "path_length_m": float(path_length_m),
+            "altitude_m": float(altitude_m),
             "min_energy_gev": float(opacity.min_energy_gev),
             "expected_muon_counts": float(counts),
             "poisson_rel_error_pct": float(rel_uncertainty * 100.0),

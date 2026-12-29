@@ -159,3 +159,12 @@ A chronological engineering log documenting the iterative design, physics modeli
 - **Web app, config & CI hardening:** Guaranteed temp-file cleanup on uploads, HTML escaping in dynamic badges/captions, scan parsing validation and 15-point cap, bounded session history (`10` runs), `MUONTOY_PUBLIC_MODE=1` disk-write guard, `maxUploadSize = 15` in `.streamlit/config.toml`, `127.0.0.1` bind in `iniciar_app.bat`, upper-bounded `requirements.txt`, and `permissions: contents: read` in `.github/workflows/ci.yml`.
 - **Tests:** Added `tests/test_security.py` covering checkpoint safety, non-pickle datasets, loader limits, `cKDTree` CSV loading, and scan input validation (**`82 passed`**).
 - **Curated v2.0 `results/` & docs:** Replaced stale Oct–Nov 2026 outputs with 7 fresh reproducible runs (`500` events, `seed=12345`: `volcano_cotopaxi_ml` + all 6 shapes) indexed in `results/README.md`, updated `docs/DEPLOY_WINDOWS_ES.md`, `docs/PRESENTACION_ES.md`, `docs/INSTRUCCIONES_UBUNTU_ES.md`, and `docs/BIBLIOGRAFIA_ES.md` (`/blob/main/` links), and promoted `volcano-ml` to `main` via fast-forward merge.
+
+---
+
+## Phase 12 — Block 1: Station Altitude Physics & Interactive Slider (2026-12-29)
+
+- **Physics (`muontoy/source.py`, `muontoy/background.py`, `muontoy/volcano.py`):** Added barometric atmospheric depth `altitude_overburden_g_cm2(h)`, energy-dependent muon flux scaling `altitude_muon_flux_factor(h, E)` (`L_mu = 4900 + 750E m`, Hebbeker & Timmermans 2002), and soft atmospheric EM background scaling `altitude_em_background_factor(h)` (`H_EM = 1900 m`), preserving exact `1.0` identity at sea level (`0 m`).
+- **Config, CLI & presets:** Added validated `source.altitude_m` (`0–6000 m`, default `0.0` in `default.yaml`, `4500.0` in `volcano_cotopaxi_ml.yaml` and Cotopaxi presets), CLI `--altitude-m` override, and summary telemetry (`altitude_m`, `altitude_muon_factor`, `altitude_em_factor`).
+- **Streamlit UI:** Added prominent sidebar altitude slider (`0–6000 m`) with live atmospheric overburden / muon / EM multipliers, Volcanic Planner altitude slider wired into `ModularExposureEstimator` and `make_exposure_figure`, inline plain-language note, and `Altitud [m]` column in Session History.
+- **Bibliography & tests:** Added `[hebbeker2002]` (`39` verified references) and `tests/test_altitude.py` (5 tests covering sea-level identity, altitude/energy monotonicity, background/exposure scaling, validation, UI helpers & CLI `--altitude-m`, plus sidebar slider assertion in `tests/test_security.py`). Suite: **`87 passed`**.

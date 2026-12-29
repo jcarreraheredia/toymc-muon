@@ -67,6 +67,7 @@ def get_presets() -> dict[str, dict[str, Any]]:
     # Nota: para ~800 m de roca E_min ≈ 450 GeV, por eso subimos el espectro del generador.
     coto_tilt_cfg = copy.deepcopy(lab_cfg)
     coto_tilt_cfg["run"]["n_events"] = 400
+    coto_tilt_cfg["source"]["altitude_m"] = 4500.0
     coto_tilt_cfg["source"]["e_min_gev"] = 150.0
     coto_tilt_cfg["source"]["e_max_gev"] = 6000.0
     coto_tilt_cfg["sipm"]["temperature_c"] = -5.0
@@ -1183,6 +1184,7 @@ def make_exposure_figure(
     solid_angle_sr: float,
     selected_panels: int,
     selected_months: float,
+    altitude_m: float = 0.0,
 ) -> go.Figure:
     """Precisión relativa en densidad δρ/ρ [%] frente a meses de campaña."""
     months_grid = np.linspace(1.0, 24.0, 47)
@@ -1194,9 +1196,13 @@ def make_exposure_figure(
     for n_pan in panel_options:
         est = ModularExposureEstimator(panel_area_m2=1.0, n_panels=n_pan)
         precs = [
-            est.estimate_counts(rock_path_m, float(m) * 30.4375, solid_angle_sr=solid_angle_sr, density_g_cm3=density_g_cm3)[
-                "density_precision_pct"
-            ]
+            est.estimate_counts(
+                rock_path_m,
+                float(m) * 30.4375,
+                solid_angle_sr=solid_angle_sr,
+                density_g_cm3=density_g_cm3,
+                altitude_m=altitude_m,
+            )["density_precision_pct"]
             for m in months_grid
         ]
         fig.add_trace(
@@ -1211,7 +1217,11 @@ def make_exposure_figure(
 
     sel_est = ModularExposureEstimator(panel_area_m2=1.0, n_panels=int(selected_panels))
     sel_res = sel_est.estimate_counts(
-        rock_path_m, float(selected_months) * 30.4375, solid_angle_sr=solid_angle_sr, density_g_cm3=density_g_cm3
+        rock_path_m,
+        float(selected_months) * 30.4375,
+        solid_angle_sr=solid_angle_sr,
+        density_g_cm3=density_g_cm3,
+        altitude_m=altitude_m,
     )
     fig.add_trace(
         go.Scatter(
@@ -1329,9 +1339,14 @@ def explain_summary_plain_language(summary: dict[str, Any], config: dict[str, An
     rate = summary.get("weighted_rate_hz")
     if rate is not None:
         per_min = float(rate) * 60.0
+        alt_m = float(summary.get("altitude_m", config.get("source", {}).get("altitude_m", 0.0)))
+        alt_note = ""
+        if alt_m > 0.0:
+            alt_mu = float(summary.get("altitude_muon_factor", 1.0))
+            alt_note = f" (a {alt_m:,.0f} m s.n.m., factor flujo μ ×{alt_mu:.2f})"
         notes.append(
             f"**Ritmo de detección:** en la vida real, este telescopio captaría aproximadamente "
-            f"**{rate:.2f} muones por segundo** (~**{per_min:.0f} por minuto**). De {n_ev} muones simulados, "
+            f"**{rate:.2f} muones por segundo** (~**{per_min:.0f} por minuto**){alt_note}. De {n_ev} muones simulados, "
             f"{n_cross} atravesaron todas las capas y **{n_trig}** activaron el trigger."
         )
     else:
@@ -1632,6 +1647,7 @@ def build_history_row(entry: dict[str, Any]) -> dict[str, Any]:
         "Hora": entry["timestamp"],
         "Escenario": entry["label"],
         "Muones": s.get("n_events"),
+        "Altitud [m]": int(round(float(cfg.get("source", {}).get("altitude_m", 0.0)))),
         "Gap [cm]": round(gap, 1),
         "Modelo": str(cfg.get("energy_loss", {}).get("model", "n/a")),
         "Activos": ", ".join(flags) if flags else "Ideal",

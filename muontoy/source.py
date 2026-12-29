@@ -52,9 +52,48 @@ def modified_cos_theta_star(cos_theta: np.ndarray | float) -> np.ndarray:
     return np.sqrt(np.clip(num / den, 1e-8, 1.0))
 
 
+def altitude_overburden_g_cm2(altitude_m: float) -> float:
+    """Profundidad atmosférica barométrica aproximada [g/cm^2] según la altitud [m s.n.m.]."""
+    h = float(np.clip(float(altitude_m), 0.0, 6000.0))
+    return float(1033.0 * np.exp(-h / 8400.0))
+
+
+def altitude_muon_flux_factor(
+    altitude_m: float,
+    energy_gev: np.ndarray | float = 3.0,
+) -> np.ndarray | float:
+    """Factor de escalamiento del flujo de muones con la altitud [m s.n.m.].
+
+    Sigue la parametrización dependiente de la energía de Hebbeker & Timmermans (2002):
+        L_mu(E) = 4900 + 750 * E [m],    I(h, E) / I(0, E) = exp(h / L_mu(E)).
+    A nivel del mar (`altitude_m <= 0`) devuelve exactamente `1.0`.
+    """
+    h = float(np.clip(float(altitude_m), 0.0, 6000.0))
+    is_scalar = np.ndim(energy_gev) == 0
+    if h <= 0.0:
+        return 1.0 if is_scalar else np.ones_like(np.asarray(energy_gev, dtype=float), dtype=float)
+    e = np.maximum(np.asarray(energy_gev, dtype=float), 0.1)
+    l_m = 4900.0 + 750.0 * e
+    factor = np.exp(h / l_m)
+    return float(factor) if is_scalar else factor
+
+
+def altitude_em_background_factor(altitude_m: float) -> float:
+    """Factor de crecimiento de la componente electromagnética blanda atmosférica.
+
+    Con escala de atenuación atmosférica típica H_EM ~ 1900 m; vale exactamente `1.0`
+    a nivel del mar.
+    """
+    h = float(np.clip(float(altitude_m), 0.0, 6000.0))
+    if h <= 0.0:
+        return 1.0
+    return float(np.exp(h / 1900.0))
+
+
 def guan2015_differential_flux(
     energy_gev: np.ndarray | float,
     cos_theta: np.ndarray | float,
+    altitude_m: float = 0.0,
 ) -> np.ndarray:
     """Flujo diferencial dI/(dE dOmega) en cm^-2 s^-1 sr^-1 GeV^-1 (Guan et al., 2015)."""
     e = np.asarray(energy_gev, dtype=float)
@@ -67,7 +106,8 @@ def guan2015_differential_flux(
     term_pi = 1.0 / (1.0 + (1.1 * e_safe * ct_star) / 115.0)
     term_k = 0.054 / (1.0 + (1.1 * e_safe * ct_star) / 850.0)
     flux = 0.14 * np.power(e_mod, -2.7) * (term_pi + term_k)
-    return np.where(e > 0.0, np.maximum(flux, 0.0), 0.0)
+    alt_factor = altitude_muon_flux_factor(altitude_m, e_safe)
+    return np.where(e > 0.0, np.maximum(flux * alt_factor, 0.0), 0.0)
 
 
 def sample_guan2015_muons(
@@ -81,6 +121,7 @@ def sample_guan2015_muons(
     azimuth_max_deg: float = 360.0,
     n_e_bins: int = 250,
     n_ct_bins: int = 120,
+    altitude_m: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Muestrea pares acoplados (E_GeV, theta_rad) mediante CDF 2D vectorizada.
 
@@ -118,7 +159,7 @@ def sample_guan2015_muons(
 
     d_phi = float(np.radians(max(azimuth_max_deg - azimuth_min_deg, 0.0)))
     # Jacobiano E * ln(10) para integrar sobre log10(E)
-    cell_flux = guan2015_differential_flux(e_grid, ct_grid) * e_grid * np.log(10.0) * d_log_e * d_ct
+    cell_flux = guan2015_differential_flux(e_grid, ct_grid, altitude_m=altitude_m) * e_grid * np.log(10.0) * d_log_e * d_ct
     total_flux_per_rad = float(np.sum(cell_flux))
     integrated_flux_cm2_s = total_flux_per_rad * d_phi
 
@@ -221,6 +262,9 @@ def generate_muons(
     los_dz: np.ndarray | None = None
     volcano_cfg = config.get("volcano_mode", {})
     volcano_enabled = bool(volcano_cfg.get("enabled", False))
+    altitude_m = float(source.get("altitude_m", 0.0))
+    alt_muon_factor = 1.0
+    alt_em_factor = altitude_em_background_factor(altitude_m)
 
     if kind == "cosmic":
         area_x, area_y = (float(value) for value in source["area_cm"])
@@ -239,7 +283,10 @@ def generate_muons(
                 rng=rng,
                 azimuth_min_deg=amin,
                 azimuth_max_deg=amax,
+                altitude_m=altitude_m,
             )
+            e_ref = float(np.median(energy_gev))
+            alt_muon_factor = float(altitude_muon_flux_factor(altitude_m, e_ref))
             phi = rng.uniform(np.radians(amin), np.radians(amax), n_events)
             expected_rate_hz = float(integrated_flux_cm2_s * area_x * area_y)
             weights = np.full(n_events, expected_rate_hz / n_events, dtype=float)
@@ -266,10 +313,22 @@ def generate_muons(
             theta = sample_cos_power_theta(float(source["cos_power"]), n_events, rng)
             phi = rng.uniform(0.0, 2.0 * np.pi, n_events)
 
-            # Flujo vertical en m^-2 sr^-1 s^-1 -> cm^-2 sr^-1 s^-1.
+            energy_model = str(source.get("energy_model", "power_law")).lower()
+            if energy_model == "power_law":
+                alpha = float(source.get("energy_alpha", 2.7))
+                e_min = float(source.get("e_min_gev", 1.0))
+                if alpha > 1.0:
+                    e_ref = float(np.clip(e_min * (2.0 ** (1.0 / (alpha - 1.0))), 1.0, 100.0))
+                else:
+                    e_ref = float(np.clip(np.median(energy_gev), 1.0, 100.0))
+            else:
+                e_ref = float(source.get("beam_energy_gev", 4.0))
+            alt_muon_factor = float(altitude_muon_flux_factor(altitude_m, e_ref))
+
+            # Flujo vertical en m^-2 sr^-1 s^-1 -> cm^-2 sr^-1 s^-1, escalado por altitud.
             flux_cm2_sr_s = float(source["flux_vertical"]) * 1e-4
             solid_angle_integral = 2.0 * np.pi / (float(source["cos_power"]) + 1.0)
-            expected_rate_hz = flux_cm2_sr_s * solid_angle_integral * area_x * area_y
+            expected_rate_hz = flux_cm2_sr_s * solid_angle_integral * area_x * area_y * alt_muon_factor
             weights = np.full(n_events, expected_rate_hz / n_events, dtype=float)
 
             dx = np.sin(theta) * np.cos(phi)
@@ -319,6 +378,9 @@ def generate_muons(
         "expected_rate_hz": expected_rate_hz,
         "kind": kind,
         "flux_model": flux_model if kind == "cosmic" else "beam",
+        "altitude_m": altitude_m if kind == "cosmic" else 0.0,
+        "altitude_muon_factor": alt_muon_factor if kind == "cosmic" else 1.0,
+        "altitude_em_factor": alt_em_factor if kind == "cosmic" else 1.0,
     }
     if los_dx is not None and los_dy is not None and los_dz is not None:
         out["los_dx"] = los_dx

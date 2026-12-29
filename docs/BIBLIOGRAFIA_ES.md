@@ -1,7 +1,7 @@
 # Bibliografía del Proyecto `toymc_muon`
 
 **Última actualización:** 2026-12-29
-**Archivo BibTeX complementario:** [`referencias.bib`](https://github.com/jcarreraheredia/toymc-muon/blob/main/docs/referencias.bib) (38 referencias listas para LaTeX / Overleaf / Zotero)
+**Archivo BibTeX complementario:** [`referencias.bib`](https://github.com/jcarreraheredia/toymc-muon/blob/main/docs/referencias.bib) (39 referencias listas para LaTeX / Overleaf / Zotero)
 
 Este documento reúne toda la bibliografía técnica, científica y de instrumentación que respalda los modelos físicos, numéricos y experimentales implementados en `toymc_muon`.
 
@@ -16,7 +16,7 @@ Este documento reúne toda la bibliografía técnica, científica y de instrumen
 
 | Módulo / archivo | Modelo, ecuación o parámetro clave | Citekeys |
 |---|---|---|
-| [`muontoy/source.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/source.py) | Flujo vertical `70 m⁻² sr⁻¹ s⁻¹`, ley angular $\cos^n\theta$, espectro $E^{-2.7}$ y flujo continuo acoplado $(E,\theta)$ con curvatura terrestre (Guan 2015) | `navas2024pdg`, `gaisser2016`, `guan2015`, `pagano2021ecomug` |
+| [`muontoy/source.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/source.py) | Flujo vertical `70 m⁻² sr⁻¹ s⁻¹`, ley angular $\cos^n\theta$, espectro $E^{-2.7}$, flujo continuo acoplado $(E,\theta)$ con curvatura terrestre (Guan 2015) y escalamiento atmosférico por altitud (`altitude_muon_flux_factor`) | `navas2024pdg`, `gaisser2016`, `guan2015`, `pagano2021ecomug`, `hebbeker2002` |
 | [`muontoy/energy_loss.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/energy_loss.py) | Pérdida de energía MIP, distribución de Landau (`MPV = -0.22278298`), muestreo de Chambers–Mallows–Stuck ($\alpha=1,\beta=1$) | `landau1944`, `chambers1976`, `kolbig1984`, `navas2024pdg` |
 | [`muontoy/materials.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/materials.py), [`muontoy/light.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/light.py) | Centelladores `EJ200` y `BC408` ($10^4\text{ ph/MeV}$, atenuación, $n = 1.58$, $\tau = 2.1\text{ ns}$), producción Poisson y reparto multinomial | `eljen_ej200`, `luxium_bc408`, `knoll2010` |
 | [`muontoy/sipm.py`](https://github.com/jcarreraheredia/toymc-muon/blob/main/muontoy/sipm.py) | onsemi `MicroFC-60035` (`18 980` microceldas, $V_{br} \approx 24.7\text{ V}$, $+21.5\text{ mV/}^\circ\text{C}$, DCR térmico, OCT, AP, saturación) | `onsemi_microc`, `onsemi_and9770`, `proserpio_simsipm`, `vinogradov2012` |
@@ -32,6 +32,7 @@ Este documento reúne toda la bibliografía técnica, científica y de instrumen
 
 - **`[navas2024pdg]`** S. Navas et al. (Particle Data Group). *Review of Particle Physics*. **Physical Review D**, 110(3), 030001 (2024). DOI: [10.1103/PhysRevD.110.030001](https://doi.org/10.1103/PhysRevD.110.030001). *(Referencia principal para los capítulos «Cosmic Rays» y «Passage of Particles Through Matter», incluyendo el flujo de muones al nivel del mar, pérdidas de energía, dispersión múltiple y propiedades de materiales).*
 - **`[gaisser2016]`** T. K. Gaisser, R. Engel, & E. Resconi. *Cosmic Rays and Particle Physics* (2nd ed.). Cambridge University Press (2016). ISBN: 978-0-521-01646-9. DOI: [10.1017/CBO9781139192194](https://doi.org/10.1017/CBO9781139192194). *(Texto de referencia sobre espectros de rayos cósmicos, distribución angular y energética de muones atmosféricos).*
+- **`[hebbeker2002]`** T. Hebbeker & C. Timmermans. *A compilation of high energy atmospheric muon data at sea level*. **Astroparticle Physics**, 18(1), 107–127 (2002). DOI: [10.1016/S0927-6505(01)00180-3](https://doi.org/10.1016/S0927-6505(01)00180-3). *(Respalda la longitud de atenuación atmosférica dependiente de la energía $L_\mu(E) = 4900 + 750E\text{ m}$ para escalar el flujo de muones con la altitud en `muontoy/source.py`).*
 
 ---
 

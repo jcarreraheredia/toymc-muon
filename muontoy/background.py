@@ -107,6 +107,7 @@ def generate_environmental_noise(
     config: dict[str, Any],
     rng: np.random.Generator,
     lead_shield_attenuation: Any = 1.0,
+    altitude_m: float = 0.0,
 ) -> list[dict[str, Any]]:
     """Genera impactos accidentales por radiación ambiental natural durante la ventana temporal.
 
@@ -123,6 +124,12 @@ def generate_environmental_noise(
 
     env_name = str(config.get("environment", "cotopaxi"))
     env = get_volcanic_environment(env_name)
+    alt_val = float(altitude_m) if float(altitude_m) > 0.0 else float(config.get("altitude_m", 0.0))
+    from .source import altitude_em_background_factor
+
+    soft_em_sea_level_cm2_s = 0.05
+    extra_soft_em_flux = soft_em_sea_level_cm2_s * max(altitude_em_background_factor(alt_val) - 1.0, 0.0)
+    total_gamma_flux_cm2_s = env.gamma_flux_cm2_s + extra_soft_em_flux
 
     # Probabilidad de interacción gamma en 1 cm de plástico centellador (PVT / Poliestireno):
     # mu / rho ~ 0.06 cm^2/g, rho ~ 1.03 g/cm^3 -> P_int ~ 6% por cm de plástico
@@ -147,7 +154,7 @@ def generate_environmental_noise(
             attenuation = float(lead_shield_attenuation) if layer_idx >= 2 else 1.0
 
         # Tasa esperada de interacciones gamma en esta barra durante la ventana
-        gamma_rate_hz = env.gamma_flux_cm2_s * area_cm2 * (p_int_per_cm * thickness_cm) * attenuation
+        gamma_rate_hz = total_gamma_flux_cm2_s * area_cm2 * (p_int_per_cm * thickness_cm) * attenuation
         mean_gammas = gamma_rate_hz * time_s
 
         n_gammas = int(rng.poisson(mean_gammas)) if mean_gammas > 0 else 0

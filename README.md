@@ -3,7 +3,7 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-82%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-87%20passed-brightgreen)
 ![Branch](https://img.shields.io/badge/branch-main%20%3D%20volcano--ml-informational)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
@@ -24,7 +24,7 @@ Building a physical muon telescope requires committing to scintillator bar geome
 
 ## Full Simulation Chain (`volcano-ml`)
 
-1. **Source Generation (`muontoy/source.py`)** — Classic $\cos^n(\theta)$ cosmic rays, vertical test beam, or **continuous coupled $(E,\theta)$ Guan et al. (2015) flux** accounting for Earth curvature ($\cos\theta^*$) and low-energy muon decay near the horizon.
+1. **Source Generation (`muontoy/source.py`)** — Classic $\cos^n(\theta)$ cosmic rays, vertical test beam, or **continuous coupled $(E,\theta)$ Guan et al. (2015) flux** accounting for Earth curvature ($\cos\theta^*$) and low-energy muon decay near the horizon, plus **energy-dependent altitude scaling (`altitude_m`, 0–6,000 m a.s.l.)** based on Hebbeker & Timmermans (2002) and soft atmospheric EM background scaling (`muontoy/background.py`).
 2. **6 Interchangeable Scintillator Geometries (`muontoy/geometry.py`)** — Rectangular bars, square tiles, interlocking triangular bars (`triangular_bars`, MURAVES/MINOS style), solid/hollow cylinders (`tubes`), square pyramids/frustums (`pyramids`), and honeycomb hexagons (`hexagons`) with exact 3D ray-solid intersections and volumes.
 3. **Energy Loss (`muontoy/energy_loss.py`)** — Constant/Gaussian or **asymmetric Landau fluctuations** (Chambers–Mallows–Stuck algorithm, `default: landau`).
 4. **Scintillation & Optics (`muontoy/materials.py`, `muontoy/light.py`)** — `EJ200` and `BC408`, Poisson yield (~10,000 ph/MeV), bulk attenuation, and multinomial splitting to SiPM-coupled ends.
@@ -163,7 +163,7 @@ Reference runs (`500` events, `seed=12345`) for `volcano_cotopaxi_ml` (with live
 
 ```bash
 python -m pytest -q
-# 82 passed
+# 87 passed
 ```
 
 The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, end-to-end smoke runs, and security/robustness checks (`tests/test_security.py`).
@@ -210,7 +210,7 @@ toymc-muon/
 ├── results/                        # Curated v2.0 reference runs & index
 │   └── README.md
 ├── scripts/                        # Helper CLI, training & diagram scripts
-├── tests/                          # 82 automated pytest unit/physics/ML/security tests
+├── tests/                          # 87 automated pytest unit/physics/ML/security tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher
@@ -230,7 +230,7 @@ See [`JOURNAL.md`](JOURNAL.md) for the full chronological engineering journal ac
 
 ## References
 
-A full verified catalog of **38 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
+A full verified catalog of **39 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
 
 - onsemi (SensL), *C-Series Silicon Photomultipliers (`MICROC-SERIES-D.PDF`)* — `MicroFC-60035-SMT-TA` parameters.
 - Galgóczi, G., Albrecht, G., Hamar, G., & Varga, D. (2024). *Background suppression for volcano muography with machine learning*. Machine Learning: Science and Technology, 5(3), 035032. DOI: [10.1088/2632-2153/ad64a7](https://doi.org/10.1088/2632-2153/ad64a7).

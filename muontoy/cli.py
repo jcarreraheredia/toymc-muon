@@ -205,6 +205,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Modelo de pérdida de energía: constant, gaussian o landau.",
     )
+    run_parser.add_argument(
+        "--altitude-m",
+        type=float,
+        default=None,
+        help="Altitud de la estación sobre el nivel del mar [m] (0 a 6000; ej. Quito 2850, Cotopaxi 4500).",
+    )
 
     scan_parser = subparsers.add_parser(
         "scan", help="Barrer un parámetro y comparar eficiencia y tasa."
@@ -433,6 +439,10 @@ def main(argv: list[str] | None = None) -> int:
         config.setdefault("energy_loss", {})["model"] = str(args.energy_loss_model)
     elif args.use_landau:
         config.setdefault("energy_loss", {})["model"] = "landau"
+    if args.altitude_m is not None:
+        if not (0.0 <= float(args.altitude_m) <= 6000.0):
+            raise ValueError("--altitude-m debe estar entre 0 y 6000 m.")
+        config.setdefault("source", {})["altitude_m"] = float(args.altitude_m)
 
     result = simulate(
         config,
@@ -493,6 +503,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Filtro Tiempo de Vuelo (ToF):   {tof_status}")
     loss_name = str(config.get("energy_loss", {}).get("model", "constant")).upper()
     print(f"Pérdida de Energía (dE/dx):     {loss_name}")
+    alt_m = float(summary.get("altitude_m", 0.0))
+    if alt_m > 0.0:
+        print(f"Altitud de estación:            {alt_m:,.0f} m s.n.m. (flujo mu x{summary.get('altitude_muon_factor', 1.0):.2f})")
     print(f"Configuración de Trigger:       {trig_info}")
     print(f"Eventos simulados:              {summary['n_events']}")
     print(f"Centelladores / SiPM:           {summary['n_boxes']} / {summary['n_sipm']}")

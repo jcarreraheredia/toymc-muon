@@ -27,6 +27,7 @@ DEFAULTS: dict[str, Any] = {
         "kind": "cosmic",
         "flux_model": "cos_power",
         "flux_vertical": 70.0,
+        "altitude_m": 0.0,
         "cos_power": 2.0,
         "zenith_min_deg": 0.0,
         "zenith_max_deg": 89.5,
@@ -181,6 +182,7 @@ def validate_config(config: dict[str, Any]) -> None:
     if source_kind == "cosmic":
         if float(source["cos_power"]) < 0:
             raise ValueError("source.cos_power no puede ser negativo.")
+        _between(source.get("altitude_m", 0.0), "source.altitude_m", 0.0, 6000.0)
         area = source["area_cm"]
         if len(area) != 2:
             raise ValueError("source.area_cm debe tener dos componentes: [ancho_x, ancho_y].")

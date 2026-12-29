@@ -10,6 +10,7 @@ run:
 source:
   kind: cosmic
   flux_model: guan2015
+  altitude_m: 4500.0
   zenith_min_deg: 58.0
   zenith_max_deg: 84.0
   azimuth_min_deg: -25.0
