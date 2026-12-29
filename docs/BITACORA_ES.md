@@ -270,3 +270,22 @@ python -c "import numpy as np; d = np.load('results/cos10/events.npz'); print(d.
 - `results/default/` es la corrida antigua con `n = 2`; `results/cos10/` es la corrida con la configuración actual.
 - Si se agregan incertidumbres, actualizar tests y `README.md`.
 - Si se implementa Landau, comparar contra el modelo constante con la misma semilla y geometría.
+
+---
+
+## 11. Evolución a `simple-geometry` y `volcano-ml` (2026-12-28 – 2026-12-29)
+
+El proyecto se dividió en dos ramas independientes en GitHub (`jcarreraheredia/toymc-muon`) para separar el estudio geométrico ligero del simulador volcánico completo con Machine Learning:
+
+- **Rama `simple-geometry` (`99b24bf`):** simulador fiel sin PyTorch para comparar **6 formas de centelladores** (`bars`, `tiles`, `triangular_bars`, `tubes`, `pyramids`, `hexagons`) con intersecciones 3D y volúmenes exactos, tracking por centroide ponderado y corrección del pivote de la placa de plomo (`51 passed`).
+- **Rama `volcano-ml` (commits seccionados `a10dd61`, `f9ad204`, `8c3736d`, `d750310`, `7ab96d3`, `674ed5b`, `b1d34f5`):**
+  1. **Geometrías y blindaje multi-placa:** integración de las 6 formas, tracking ponderado, `LeadShield` de 1–N placas con dispersión múltiple Highland/Lynch–Dahl, pérdida radiativa y atenuación gamma por cota `z`.
+  2. **Flujo continuo y volcán 3D multi-formato:** flujo acoplado $(E, \theta)$ **Guan-2015** rotado al marco inclinado del telescopio (`telescope_frame_basis(tilt_deg)`) manteniendo el vector exacto de línea de visión (`los_dx`, `los_dy`, `los_dz`); modelo `ParametricVolcano3D` (Cotopaxi/Antisana con valores geofísicos de referencia editables: basamento `2.85 g/cm³`, edificio `2.50 g/cm³`, conducto/cámara `1.55–1.75 g/cm³`) y cargador multi-formato (`.asc`, `.csv`, `.xyz`, `.npz`, `.npy`, `.tif/.tiff`, `.obj`, `.stl`).
+  3. **Dataset multiclase de 45,000 eventos:** extractor de **16 observables físicos** (`muontoy/features.py`, incluyendo `kink_angle_deg` frontal/trasero, multiplicidad, asimetría y `ToF` con signo) y generador estratificado `70/15/15` con RNG independientes (`muontoy/dataset.py`) sobre 5 poblaciones (`signal_volcano_muon`, `soft_scattered_muon`, `backward_sky_muon`, `gamma_compton_em`, `accidental_sipm_noise`).
+  4. **Entrenamiento PyTorch y benchmarks (`6,750` eventos en `test`):**
+     - **`PyTorch Residual DNN`:** `ROC-AUC = 0.9660`, `PR-AUC = 0.9582`, `F1 = 0.8784`, `Brier = 0.0737`, `ECE = 0.0064`, rechazo de fondo @95% = **`82.62%`**.
+     - **`GBDT (HistGradientBoosting)`:** `ROC-AUC = 0.9654`, `F1 = 0.8768`, rechazo @95% = **`82.06%`**.
+     - **`Cortes clásicos`:** `ROC-AUC = 0.7416`, `F1 = 0.5369`, rechazo @95% = **`15.65%`**.
+     - Checkpoint guardado en `models/muon_dnn_volcano.pt` y reporte en `models/ml_evaluation_report.json` (código listo para CUDA en GTX 1650).
+  5. **App Streamlit y documentación:** vista previa 3D de las 6 formas y placas Pb, controles de posición `(x, y, z)` del detector en modo volcán con re-centrado automático de `zenith` alrededor de `90° − tilt_deg`, pestaña **Mapa 3D / Cargar Modelo**, panel **Evaluación ML (PyTorch)**, **38 referencias verificadas** en `docs/BIBLIOGRAFIA_ES.md` / `docs/referencias.bib` y **`74 passed`** en la suite de pruebas (sin emojis).
+  6. **Validación de `cotopaxi_ml_3d` tras rotación de marco (`b1d34f5`, 500 eventos, `seed=42`):** detector en ladera alta (`[-2300, 0, 1050] m`, `tilt_deg = 18°`), `E_min = 4.29 TeV`, `354` absorbidos en roca, `35` cruces completos, `51` triggers, `10` rechazados por ML y resolución angular media de **`2.86°`**.

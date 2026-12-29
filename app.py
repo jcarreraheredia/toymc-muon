@@ -353,6 +353,10 @@ def _sync_sidebar_from_config(preset_key: str, cfg: dict[str, Any], include_pres
     st.session_state["sb_rock"] = float(np.clip(cfg.get("volcano_mode", {}).get("rock_path_m", 800.0), 100.0, 4000.0))
     st.session_state["sb_tof"] = bool(cfg.get("volcano_mode", {}).get("tof_filter", True))
     st.session_state["sb_fast_ps"] = float(np.clip(cfg.get("volcano_mode", {}).get("fast_output_ps", 300.0), 100.0, 1000.0))
+    det_pos = cfg.get("volcano_mode", {}).get("detector_position_m", [-2300.0, 0.0, 1050.0])
+    st.session_state["sb_det_dist_m"] = float(np.clip(abs(float(det_pos[0])), 500.0, 6000.0))
+    st.session_state["sb_det_y_m"] = float(np.clip(float(det_pos[1]), -2500.0, 2500.0))
+    st.session_state["sb_det_z_m"] = float(np.clip(float(det_pos[2]), 0.0, 2000.0))
     st.session_state["active_preset_key"] = preset_key
 
 
@@ -709,6 +713,17 @@ def _build_lab_sidebar(presets: dict[str, dict[str, Any]]) -> tuple[dict[str, An
             cfg["volcano_mode"]["model_type"] = "parametric_3d" if use_v3d else "scalar"
             cfg["volcano_mode"]["target"] = st.selectbox("Volcán objetivo", ["cotopaxi", "antisana"], key="sb_volc_target", format_func=str.title)
             cfg["volcano_mode"]["tilt_deg"] = float(st.slider("Inclinación [°]", 0.0, 25.0, step=1.0, key="sb_tilt"))
+            if use_v3d:
+                det_dist_m = float(st.slider("Distancia horizontal al eje [m]", 500.0, 6000.0, step=100.0, key="sb_det_dist_m"))
+                det_y_m = float(st.slider("Desplazamiento lateral Y [m]", -2500.0, 2500.0, step=100.0, key="sb_det_y_m"))
+                det_z_m = float(st.slider("Altitud relativa sobre base Z [m]", 0.0, 2000.0, step=50.0, key="sb_det_z_m"))
+                cfg["volcano_mode"]["detector_position_m"] = [-det_dist_m, det_y_m, det_z_m]
+            if cfg["source"].get("flux_model") == "guan2015":
+                z_center = 90.0 - float(cfg["volcano_mode"]["tilt_deg"])
+                z_min = float(np.clip(z_center - 14.0, 1.0, 85.0))
+                z_max = float(np.clip(z_center + 14.0, z_min + 2.0, 89.5))
+                cfg["source"]["zenith_min_deg"] = z_min
+                cfg["source"]["zenith_max_deg"] = z_max
             cfg["volcano_mode"]["rock_path_m"] = float(st.slider("Espesor roca [m]", 100.0, 4000.0, step=50.0, key="sb_rock"))
             cfg["volcano_mode"]["tof_filter"] = st.toggle("Filtro ToF", key="sb_tof")
             cfg["volcano_mode"]["fast_output_ps"] = float(st.slider("Fast Output [ps]", 100.0, 1000.0, step=50.0, key="sb_fast_ps"))
@@ -1133,7 +1148,9 @@ def _render_volcano_planner() -> None:
                 }[k],
                 key="volc_map_metric",
             )
-        det_x_m = st.slider("Distancia del detector al centro del volcán [m]", 2000.0, 6000.0, 4200.0, 100.0, key="volc_det_x")
+        pc1, pc2 = st.columns(2)
+        det_x_m = pc1.slider("Distancia del detector al centro del volcán [m]", 500.0, 6000.0, 2300.0, 100.0, key="volc_det_x")
+        det_z_m = pc2.slider("Altitud relativa del detector Z [m]", 0.0, 1800.0, 1050.0, 50.0, key="volc_det_z")
         active_model = None
         if uploaded is not None:
             suffix = Path(uploaded.name).suffix.lower()
@@ -1148,7 +1165,7 @@ def _render_volcano_planner() -> None:
         if active_model is None:
             active_model = ParametricVolcano3D.antisana_3d() if "antisana" in volcano else ParametricVolcano3D.cotopaxi_3d()
         st.plotly_chart(
-            make_volcano_opacity_map_figure(active_model, origin_m=[-det_x_m, 0.0, 0.0], metric=map_metric),
+            make_volcano_opacity_map_figure(active_model, origin_m=[-det_x_m, 0.0, det_z_m], metric=map_metric),
             width="stretch",
         )
         st.caption("La zona más clara/menos densa alrededor de acimut 0° refleja el conducto y cámara magmática de baja densidad en el modelo 3D heterogéneo.")
