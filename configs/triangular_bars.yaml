@@ -1,0 +1,83 @@
+# Configuración de ejemplo: barras triangulares intercaladas (tipo MURAVES / MINOS)
+# Unidades: cm, MeV, ns y GeV.
+
+run:
+  seed: 12345
+  n_events: 2000
+  output_dir: results/triangular_bars
+
+source:
+  kind: cosmic
+  flux_vertical: 70.0
+  cos_power: 2.0
+  energy_model: power_law
+  e_min_gev: 1.0
+  e_max_gev: 100.0
+  energy_alpha: 2.7
+  area_cm: [40.0, 40.0]
+  distance_cm: 60.0
+
+detector:
+  material: EJ200
+  layers:
+    - name: X1
+      z_cm: 0.0
+      kind: triangular_bars
+      axis: x
+      count: 11
+      width_cm: 4.0
+      thickness_cm: 2.0
+      length_cm: 24.0
+      pitch_cm: 2.0
+      alternating: true
+      sipm_ends: both
+
+    - name: Y1
+      z_cm: 10.0
+      kind: triangular_bars
+      axis: y
+      count: 11
+      width_cm: 4.0
+      thickness_cm: 2.0
+      length_cm: 24.0
+      pitch_cm: 2.0
+      alternating: true
+      sipm_ends: both
+
+    - name: X2
+      z_cm: 20.0
+      kind: triangular_bars
+      axis: x
+      count: 11
+      width_cm: 4.0
+      thickness_cm: 2.0
+      length_cm: 24.0
+      pitch_cm: 2.0
+      alternating: true
+      sipm_ends: both
+
+    - name: Y2
+      z_cm: 30.0
+      kind: triangular_bars
+      axis: y
+      count: 11
+      width_cm: 4.0
+      thickness_cm: 2.0
+      length_cm: 24.0
+      pitch_cm: 2.0
+      alternating: true
+      sipm_ends: both
+
+energy_loss:
+  model: landau
+  straggling_fraction: 0.10
+
+trigger:
+  min_layers: 3
+  threshold_pe: 10.0
+  window_ns: 20.0
+
+lead_shield:
+  enabled: false
+  thickness_cm: 2.0
+  z_cm: 15.0

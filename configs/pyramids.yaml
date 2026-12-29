@@ -1,0 +1,79 @@
+# Configuración de ejemplo: pirámides truncadas en cuadrícula 3x3
+# Unidades: cm, MeV, ns y GeV.
+
+run:
+  seed: 12345
+  n_events: 2000
+  output_dir: results/pyramids
+
+source:
+  kind: cosmic
+  flux_vertical: 70.0
+  cos_power: 2.0
+  energy_model: power_law
+  e_min_gev: 1.0
+  e_max_gev: 100.0
+  energy_alpha: 2.7
+  area_cm: [45.0, 45.0]
+  distance_cm: 60.0
+
+detector:
+  material: EJ200
+  layers:
+    - name: P1
+      z_cm: 0.0
+      kind: pyramids
+      grid: [3, 3]
+      base_cm: 8.0
+      top_cm: 2.0
+      thickness_cm: 4.0
+      orientation: 1
+      pitch_cm: [8.4, 8.4]
+      sipm: base
+
+    - name: P2
+      z_cm: 12.0
+      kind: pyramids
+      grid: [3, 3]
+      base_cm: 8.0
+      top_cm: 2.0
+      thickness_cm: 4.0
+      orientation: 1
+      pitch_cm: [8.4, 8.4]
+      sipm: base
+
+    - name: P3
+      z_cm: 24.0
+      kind: pyramids
+      grid: [3, 3]
+      base_cm: 8.0
+      top_cm: 2.0
+      thickness_cm: 4.0
+      orientation: 1
+      pitch_cm: [8.4, 8.4]
+      sipm: base
+
+    - name: P4
+      z_cm: 36.0
+      kind: pyramids
+      grid: [3, 3]
+      base_cm: 8.0
+      top_cm: 2.0
+      thickness_cm: 4.0
+      orientation: 1
+      pitch_cm: [8.4, 8.4]
+      sipm: base
+
+energy_loss:
+  model: landau
+  straggling_fraction: 0.10
+
+trigger:
+  min_layers: 3
+  threshold_pe: 10.0
+  window_ns: 20.0
+
+lead_shield:
+  enabled: false
+  thickness_cm: 2.0
+  z_cm: 18.0

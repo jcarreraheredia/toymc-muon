@@ -1,11 +1,12 @@
-"""Tests para la capa de visualización Plotly y presets de la app Streamlit."""
+"""Tests para presets, mallas 3D de 6 geometrías y ausencia de PyTorch."""
 
 from __future__ import annotations
 
-import plotly.graph_objects as go
-import pytest
+import json
+import sys
 
-from muontoy.ml import MLMuonFilter
+import plotly.graph_objects as go
+
 from muontoy.simulate import simulate
 from muontoy.ui_plots import (
     build_history_row,
@@ -18,53 +19,54 @@ from muontoy.ui_plots import (
     make_detector_3d_figure,
     make_edep_figure,
     make_energy_vs_pe_figure,
-    make_exposure_figure,
-    make_gravimetry_figure,
     make_hit_map_figure,
     make_multi_track_3d_figure,
     make_pe_figure,
     make_scan_figure,
     make_theta_figure,
-    make_tilt_opacity_figure,
-    make_tof_figure,
     summarize_activated_scintillators,
 )
 
 
-def test_presets_simulate_without_error():
+def test_presets_simulate_and_render_3d():
     presets = get_presets()
     assert set(presets.keys()) == {
-        "laboratorio",
-        "cotopaxi_tilt",
-        "cotopaxi_base",
-        "haz_calibracion",
+        "barras",
+        "triangulos",
+        "tubos",
+        "piramides",
+        "hexagonos",
         "tiles",
+        "haz",
     }
     for key, preset in presets.items():
         assert preset["label"]
         assert preset["description"]
         res = simulate(preset["config"], n_events=30, seed=42, show_progress=False)
-        assert res["summary"]["n_events"] == 30, f"Preset {key} failed event count"
+        assert res["summary"]["n_events"] == 30, f"Preset {key} failed"
+        fig = make_detector_3d_figure(res["boxes"], res["config"])
+        assert isinstance(fig, go.Figure)
+        assert len(fig.data) > 0
 
 
-def test_diagnostic_and_3d_figures():
-    presets = get_presets()
-    cfg = presets["laboratorio"]["config"]
-    res = simulate(cfg, n_events=60, seed=123, show_progress=False)
+def test_diagnostic_multi_track_and_filters():
+    cfg = get_presets()["triangulos"]["config"]
+    res = simulate(cfg, n_events=80, seed=123, show_progress=False)
 
-    # 3D sin evento y con evento
-    fig_geom = make_detector_3d_figure(res["boxes"], res["config"])
-    assert isinstance(fig_geom, go.Figure)
-    assert len(fig_geom.data) > 0
+    counts = event_category_counts(res["events"])
+    assert counts["todos"] == 80
+    assert counts["con_senal"] >= counts["con_trigger"]
+    assert len(filter_events_by_category(res["events"], "con_trigger")) == counts["con_trigger"]
 
-    triggered = [e for e in res["events"] if e.triggered]
-    sample_event = triggered[0] if triggered else res["events"][0]
-    sample_hits = [h for h in res["hits"] if h.event_id == sample_event.event_id]
-    fig_evt = make_detector_3d_figure(res["boxes"], res["config"], event=sample_event, event_hits=sample_hits)
-    assert isinstance(fig_evt, go.Figure)
-    assert len(fig_evt.data) > len(fig_geom.data)
+    ev = next((e for e in res["events"] if e.n_hits > 0), res["events"][0])
+    ev_hits = [h for h in res["hits"] if h.event_id == ev.event_id]
+    scints = summarize_activated_scintillators(ev_hits)
+    assert len([s["box_id"] for s in scints]) == len({s["box_id"] for s in scints})
 
-    # Figuras diagnósticas
+    fig_multi = make_multi_track_3d_figure(res["boxes"], res["config"], res["events"], res["hits"], max_tracks=20, highlighted_event_id=ev.event_id)
+    assert isinstance(fig_multi, go.Figure)
+    assert any(getattr(t, "customdata", None) is not None and t.customdata[0] == ev.event_id for t in fig_multi.data)
+
     for fig in [
         make_edep_figure(res["events"]),
         make_pe_figure(res["events"]),
@@ -75,22 +77,11 @@ def test_diagnostic_and_3d_figures():
     ]:
         assert isinstance(fig, go.Figure)
 
-    # Explicación en lenguaje claro
     notes = explain_summary_plain_language(res["summary"], res["config"])
-    assert isinstance(notes, list)
     assert 3 <= len(notes) <= 5
 
 
-def test_volcano_planner_and_scan_figures():
-    for fig in [
-        make_tilt_opacity_figure("cotopaxi", 2.65, 10.0),
-        make_tof_figure(60.0, 300.0),
-        make_exposure_figure(800.0, 2.65, 0.15, 1, 6.0),
-        make_gravimetry_figure(-0.4, 500.0, 1200.0),
-    ]:
-        assert isinstance(fig, go.Figure)
-        assert len(fig.data) >= 1
-
+def test_scan_figure_and_history_row():
     fake_scan = {
         "param_name": "layer_gap",
         "results": [
@@ -98,93 +89,25 @@ def test_volcano_planner_and_scan_figures():
             {"param_value": 20.0, "weighted_rate_hz": 0.6, "rate_uncertainty_hz": 0.05, "mean_angular_resolution_deg": 3.5},
         ],
     }
-    fig_scan = make_scan_figure(fake_scan)
-    assert isinstance(fig_scan, go.Figure)
-    assert len(fig_scan.data) == 2
+    assert len(make_scan_figure(fake_scan).data) == 2
+
+    cfg = get_presets()["hexagonos"]["config"]
+    res = simulate(cfg, n_events=20, seed=1, show_progress=False)
+    row = build_history_row({"run_id": 1, "timestamp": "12:00:00", "label": "Hex", "config": cfg, "summary": res["summary"], "is_reference": True})
+    assert row["Ref"] == "Ref"
+    assert row["Forma"] == "hexagons"
+    assert row["Vol. [cm³]"] > 0
 
 
 def test_list_saved_runs(tmp_path):
-    import json
-
     assert list_saved_runs(tmp_path) == []
-    run_dir = tmp_path / "demo_run"
-    run_dir.mkdir()
-    (run_dir / "summary.json").write_text(json.dumps({"n_events": 10}), encoding="utf-8")
+    d = tmp_path / "demo_run"
+    d.mkdir()
+    (d / "summary.json").write_text(json.dumps({"n_events": 10}), encoding="utf-8")
     runs = list_saved_runs(tmp_path)
     assert len(runs) == 1
     assert runs[0]["name"] == "demo_run"
-    assert runs[0]["summary"]["n_events"] == 10
 
 
-def test_cotopaxi_tilt_transmits_muons():
-    presets = get_presets()
-    cfg = presets["cotopaxi_tilt"]["config"]
-    assert cfg["source"]["e_max_gev"] > 1000.0
-    res = simulate(cfg, n_events=150, seed=12345, show_progress=False)
-    # Ya no debe morir el 100% de los muones por energía insuficiente
-    assert res["summary"]["n_absorbed_in_volcano"] < 150
-    assert any(e.n_hits > 0 for e in res["events"])
-
-
-def test_event_filters_and_scintillator_summary():
-    presets = get_presets()
-    cfg = presets["laboratorio"]["config"]
-    res = simulate(cfg, n_events=150, seed=12345, show_progress=False)
-    events = res["events"]
-
-    counts = event_category_counts(events)
-    assert counts["todos"] == 150
-    assert counts["con_senal"] >= counts["aceptados_ml"]
-    assert len(filter_events_by_category(events, "rechazados_ml")) == counts["rechazados_ml"]
-    assert len(filter_events_by_category(events, "con_senal")) == counts["con_senal"]
-
-    # Agrupar hits con dos SiPMs en la misma barra no debe duplicar box_id
-    ev_with_hits = next((e for e in events if e.n_hits > 0), None)
-    assert ev_with_hits is not None
-    ev_hits = [h for h in res["hits"] if h.event_id == ev_with_hits.event_id]
-    scints = summarize_activated_scintillators(ev_hits)
-    box_ids = [s["box_id"] for s in scints]
-    assert len(box_ids) == len(set(box_ids))
-
-
-def test_multi_track_3d_and_history_row():
-    presets = get_presets()
-    cfg = presets["laboratorio"]["config"]
-    res = simulate(cfg, n_events=60, seed=123, show_progress=False)
-    ev_id = next((e.event_id for e in res["events"] if e.n_hits > 0), res["events"][0].event_id)
-
-    fig = make_multi_track_3d_figure(
-        res["boxes"],
-        res["config"],
-        res["events"],
-        res["hits"],
-        max_tracks=20,
-        highlighted_event_id=ev_id,
-    )
-    assert isinstance(fig, go.Figure)
-    track_traces = [t for t in fig.data if getattr(t, "customdata", None) is not None]
-    assert len(track_traces) >= 1
-    assert any(t.customdata[0] == ev_id for t in track_traces)
-
-    row = build_history_row(
-        {
-            "run_id": 1,
-            "timestamp": "12:00:00",
-            "label": "Laboratorio",
-            "config": cfg,
-            "summary": res["summary"],
-            "is_reference": True,
-        }
-    )
-    assert row["Ref"] == "Ref"
-    assert row["ID"] == "#1"
-    assert "Triggers" in row
-
-
-def test_ml_filter_is_deterministic():
-    import numpy as np
-
-    feats = np.array([12.0, 3.0, 5.2, 0.3, 4.0, 20.0, 2.1], dtype=np.float32)
-    m1 = MLMuonFilter({"enabled": True, "threshold": 0.5})
-    m2 = MLMuonFilter({"enabled": True, "threshold": 0.5})
-    assert m1.predict_muon_probability(feats) == pytest.approx(m2.predict_muon_probability(feats))
+def test_no_torch_dependency():
+    assert "torch" not in sys.modules
