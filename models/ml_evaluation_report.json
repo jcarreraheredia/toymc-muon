@@ -2165,14 +2165,15 @@
     }
   },
   "edge_export": {
-    "torchscript_path": "muon_dnn_volcano.torchscript.pt",
-    "torchscript_size_kb": 123.09,
+    "export_format": "torch.export (.pt2)",
+    "artifact_path": "muon_dnn_volcano.pt2",
+    "artifact_size_kb": 175.19,
     "parity_max_abs_diff": 0.0,
-    "cpu_single_us_per_event": 605.13,
-    "cpu_single_events_per_sec": 1653.0,
-    "cpu_batch1024_us_per_event": 2.353,
-    "cpu_batch1024_events_per_sec": 425006.0,
-    "cuda_batch1024_us_per_event": 1.114,
+    "cpu_single_us_per_event": 1705.58,
+    "cpu_single_events_per_sec": 586.0,
+    "cpu_batch1024_us_per_event": 5.22,
+    "cpu_batch1024_events_per_sec": 191583.0,
+    "cuda_batch1024_us_per_event": 5.419,
     "onnx_exported": false,
     "onnx_path": null
   }

@@ -28,7 +28,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from .features import FEATURE_NAMES, SUBTYPE_NAMES, extract_event_features
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[1] / "models" / "muon_dnn_volcano.pt"
-DEFAULT_TORCHSCRIPT_PATH = Path(__file__).resolve().parents[1] / "models" / "muon_dnn_volcano.torchscript.pt"
+DEFAULT_EDGE_EXPORT_PATH = Path(__file__).resolve().parents[1] / "models" / "muon_dnn_volcano.pt2"
 
 INVARIANT_FEATURE_NAMES: tuple[str, ...] = (
     "pe_per_layer_log",
@@ -82,7 +82,7 @@ def augment_invariant_features(
 
 
 def _augment_invariant_features_torch(x_raw: torch.Tensor) -> torch.Tensor:
-    """Versión PyTorch trazable (TorchScript/ONNX) de `augment_invariant_features`."""
+    """Versión PyTorch exportable (torch.export/ONNX) de `augment_invariant_features`."""
     n_lay = torch.clamp(x_raw[:, _IDX_NLAY], min=1.0)
     mean_m = x_raw[:, _IDX_MEAN_MULT]
     max_m = x_raw[:, _IDX_MAX_MULT]
@@ -117,7 +117,7 @@ def _apply_domain_jitter_raw_torch(x_raw: torch.Tensor) -> torch.Tensor:
 
 
 class MuonInferenceModule(nn.Module):
-    """Wrapper autónomo para exportación edge (TorchScript/ONNX): 16D crudo -> P(muon)."""
+    """Wrapper autónomo para exportación edge (torch.export/ONNX): 16D crudo -> P(muon)."""
 
     def __init__(
         self,
@@ -157,7 +157,7 @@ def export_edge_model_and_benchmark(
     n_warmup: int = 25,
     n_iters: int = 200,
 ) -> dict[str, Any]:
-    """Exporta el modelo calibrado a TorchScript (+ ONNX si está instalado) y mide latencia."""
+    """Exporta el modelo calibrado a torch.export (.pt2) (+ ONNX si está instalado) y mide latencia."""
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -179,26 +179,34 @@ def export_edge_model_and_benchmark(
     ).cpu()
     wrapper.eval()
 
+    example_export = torch.zeros(2, len(FEATURE_NAMES), dtype=torch.float32)
     example_1 = torch.zeros(1, len(FEATURE_NAMES), dtype=torch.float32)
-    traced = torch.jit.trace(wrapper, example_1)
-    ts_path = out_dir / "muon_dnn_volcano.torchscript.pt"
-    traced.save(str(ts_path))
+    batch_dim = torch.export.Dim("batch", min=1, max=4096)
+    exported_program = torch.export.export(
+        wrapper,
+        (example_export,),
+        dynamic_shapes={"x_raw": {0: batch_dim}},
+    )
+    export_path = out_dir / "muon_dnn_volcano.pt2"
+    torch.export.save(exported_program, str(export_path))
+
+    loaded_mod = torch.export.load(str(export_path)).module()
 
     # Verificación de paridad numérica en lote aleatorio de 32 eventos
     rng = np.random.default_rng(2026)
     test_batch = torch.from_numpy(np.abs(rng.normal(loc=5.0, scale=3.0, size=(32, len(FEATURE_NAMES)))).astype(np.float32))
     with torch.no_grad():
         ref_out = wrapper(test_batch)
-        ts_out = traced(test_batch)
-    max_diff = float(torch.max(torch.abs(ref_out - ts_out)).item())
+        exp_out = loaded_mod(test_batch)
+    max_diff = float(torch.max(torch.abs(ref_out - exp_out)).item())
 
     # Benchmark CPU single-event (batch=1)
     with torch.no_grad():
         for _ in range(n_warmup):
-            _ = traced(example_1)
+            _ = loaded_mod(example_1)
         t0 = time.perf_counter()
         for _ in range(n_iters):
-            _ = traced(example_1)
+            _ = loaded_mod(example_1)
         dt_single = time.perf_counter() - t0
     cpu_single_us = float((dt_single / n_iters) * 1e6)
 
@@ -206,25 +214,29 @@ def export_edge_model_and_benchmark(
     batch_1024 = test_batch.repeat(32, 1)
     with torch.no_grad():
         for _ in range(10):
-            _ = traced(batch_1024)
+            _ = loaded_mod(batch_1024)
         t0 = time.perf_counter()
         for _ in range(40):
-            _ = traced(batch_1024)
+            _ = loaded_mod(batch_1024)
         dt_batch = time.perf_counter() - t0
     cpu_batch_us_per_evt = float((dt_batch / (40 * 1024)) * 1e6)
 
     cuda_batch_us_per_evt: float | None = None
     if torch.cuda.is_available():
-        cuda_traced = torch.jit.load(str(ts_path), map_location="cuda")
-        cuda_traced.eval()
+        cuda_mod = None
+        try:
+            cuda_mod = torch.export.load(str(export_path)).module().to("cuda")
+        except Exception:
+            cuda_mod = wrapper.cuda()
+            cuda_mod.eval()
         cuda_batch = batch_1024.cuda()
         with torch.no_grad():
             for _ in range(10):
-                _ = cuda_traced(cuda_batch)
+                _ = cuda_mod(cuda_batch)
             torch.cuda.synchronize()
             t0 = time.perf_counter()
             for _ in range(40):
-                _ = cuda_traced(cuda_batch)
+                _ = cuda_mod(cuda_batch)
             torch.cuda.synchronize()
             dt_cuda = time.perf_counter() - t0
         cuda_batch_us_per_evt = float((dt_cuda / (40 * 1024)) * 1e6)
@@ -251,8 +263,9 @@ def export_edge_model_and_benchmark(
         onnx_path = None
 
     return {
-        "torchscript_path": str(ts_path.name),
-        "torchscript_size_kb": round(float(ts_path.stat().st_size / 1024.0), 2),
+        "export_format": "torch.export (.pt2)",
+        "artifact_path": str(export_path.name),
+        "artifact_size_kb": round(float(export_path.stat().st_size / 1024.0), 2),
         "parity_max_abs_diff": round(max_diff, 8),
         "cpu_single_us_per_event": round(cpu_single_us, 2),
         "cpu_single_events_per_sec": round(1e6 / max(cpu_single_us, 1e-3), 0),
@@ -1080,7 +1093,7 @@ def train_and_benchmark(
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     if verbose:
-        print("[5/5] Guardando checkpoint, exportación edge (TorchScript) y reporte...", flush=True)
+        print("[5/5] Guardando checkpoint, exportación edge (torch.export .pt2) y reporte...", flush=True)
     edge_export = export_edge_model_and_benchmark(
         model,
         scaler_mean=scaler_mean,

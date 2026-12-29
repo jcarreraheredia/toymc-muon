@@ -46,9 +46,9 @@ Building a physical muon telescope requires committing to scintillator bar geome
 | GBDT (`HistGradientBoosting`, 20D) | 0.9548 | 0.9433 | 0.8643 | 0.0846 | 0.0127 | 79.54% |
 | Classical Cuts ($\chi^2$ + ToF + kink) | 0.7310 | 0.7138 | 0.5119 | 0.2304 | 0.1473 | 15.39% |
 
-- **Training environment:** `torch 2.14.1+cu126`, **NVIDIA GeForce GTX 1650** (`39.25 MiB` peak VRAM, `184.6 s` total for main model + GBDT + Ensemble + 3-fold CV + 6 Leave-One-Geometry-Out runs + TorchScript export, `18,689` params).
+- **Training environment:** `torch 2.14.1+cu126`, **NVIDIA GeForce GTX 1650** (`39.25 MiB` peak VRAM, `184.6 s` total for main model + GBDT + Ensemble + 3-fold CV + 6 Leave-One-Geometry-Out runs + `torch.export` export, `18,689` params).
 - **3-Fold Stratified CV (`MuonResidualDNN`):** `ROC-AUC = 0.9421 ± 0.0011`, `F1 = 0.8512 ± 0.0018`.
-- **Edge Export (`muon_dnn_volcano.torchscript.pt`):** `123.1 KB`, exact numerical parity `0.0`, CPU single-event latency **`605 µs/evt` (`1,653 evt/s`)**, CPU batch-1024 **`425,006 evt/s`** (`1.11 µs/evt` on CUDA).
+- **Edge Export (`muon_dnn_volcano.pt2`, `torch.export`):** `175.2 KB`, exact numerical parity `0.0`, CPU single-event latency **`1,706 µs/evt` (`586 evt/s`)**, CPU batch-1024 **`191,583 evt/s`** (`5.22 µs/evt` CPU / `5.42 µs/evt` CUDA).
 - **Field robustness / domain-shift (`muontoy robustness`, frozen model, 800 events × 10 scenarios):** Nominal `AUC = 0.9254` (`Rech@95% = 70.9%`), mean across 9 shifted mountain scenarios **`0.9383`**, `combined_stress` **`0.9376`** (vs. classical cuts `0.7130`), worst case `gain_drop_35pct`: **`0.8932`** (`ΔAUC = -0.0322`, diagnosis **`ROBUSTO`**, improved from `SENSIBLE`). Full report: `models/ml_robustness_report.json`.
 - **Top features by Integrated Gradients:** `kink_angle_deg`, `pe_total`, `total_edep_mev`, `n_fired_layers`, `pe_ratio_max_min`.
 

@@ -1,4 +1,4 @@
-"""Pruebas para observables invariantes, ensemble DNN+GBDT, LOGO y exportación TorchScript."""
+"""Pruebas para observables invariantes, ensemble DNN+GBDT, LOGO y exportación edge torch.export."""
 
 from __future__ import annotations
 
@@ -39,14 +39,13 @@ def test_augment_invariant_features_shapes_and_triangular_invariance() -> None:
     assert np.allclose(aug[:, idx_mult_excess], aug_shifted[:, idx_mult_excess], atol=1e-6)
 
 
-def test_torchscript_edge_export_parity_and_latency() -> None:
-    ts_path = ROOT / "models" / "muon_dnn_volcano.torchscript.pt"
+def test_torch_export_edge_parity_and_latency() -> None:
+    pt2_path = ROOT / "models" / "muon_dnn_volcano.pt2"
     ckpt_path = ROOT / "models" / "muon_dnn_volcano.pt"
-    assert ts_path.exists()
+    assert pt2_path.exists()
     assert ckpt_path.exists()
 
-    traced = torch.jit.load(str(ts_path), map_location="cpu")
-    traced.eval()
+    exported = torch.export.load(str(pt2_path)).module()
     ml_filter = MLMuonFilter({"enabled": True, "model_path": str(ckpt_path), "device": "cpu"})
     assert ml_filter.loaded_model_kind == "residual_dnn"
 
@@ -54,11 +53,11 @@ def test_torchscript_edge_export_parity_and_latency() -> None:
     samples = np.abs(rng.normal(loc=4.0, scale=2.5, size=(16, len(FEATURE_NAMES)))).astype(np.float32)
     samples[:, FEATURE_NAMES.index("n_fired_layers")] = 3.0
     with torch.no_grad():
-        ts_probs = traced(torch.from_numpy(samples)).numpy()
+        exp_probs = exported(torch.from_numpy(samples)).numpy()
     py_probs = np.array([ml_filter.predict_muon_probability(row) for row in samples], dtype=np.float32)
 
-    assert np.all((ts_probs >= 0.0) & (ts_probs <= 1.0))
-    assert float(np.max(np.abs(ts_probs - py_probs))) < 1e-4
+    assert np.all((exp_probs >= 0.0) & (exp_probs <= 1.0))
+    assert float(np.max(np.abs(exp_probs - py_probs))) < 1e-4
 
 
 def test_ensemble_and_logo_report_structure() -> None:
@@ -70,7 +69,9 @@ def test_ensemble_and_logo_report_structure() -> None:
     assert report["models"]["ensemble_dnn_gbdt"]["roc_auc"] > 0.90
     assert "edge_export" in report
     edge = report["edge_export"]
-    assert edge["torchscript_size_kb"] > 10.0
+    assert edge["export_format"] == "torch.export (.pt2)"
+    assert edge["artifact_path"] == "muon_dnn_volcano.pt2"
+    assert edge["artifact_size_kb"] > 10.0
     assert edge["cpu_single_us_per_event"] > 0.0
     assert edge["parity_max_abs_diff"] < 1e-4
 

@@ -195,5 +195,5 @@ A chronological engineering log documenting the iterative design, physics modeli
   - `triangular_bars` LOGO AUC jumped **`0.8313 -> 0.9213` (+0.0900)**; `bars` `0.9373 -> 0.9417`, `tubes` `0.9172 -> 0.9262`, 3-fold CV `0.9421 ± 0.0011`, DNN ECE **`0.0151 -> 0.0106`**.
   - Ensemble `AUC = 0.9545` (`Rech@95% = 79.66%`); LOGO Ensemble: `tiles 0.9586`, `hexagons 0.9541`, `bars 0.9515`, `tubes 0.9389`.
   - Field robustness upgraded **`SENSIBLE -> ROBUSTO`**: `gain_drop_35pct` `0.8751 -> 0.8932` (`ΔAUC = -0.0322`), `combined_stress` **`0.8890 -> 0.9376`**, mean shifted AUC `0.9203 -> 0.9383`.
-- **Edge export (`muon_dnn_volcano.torchscript.pt`):** `123.09 KB`, parity error `0.0`, CPU single-event latency `605.1 µs` (`1,653 evt/s`), batch-1024 `425,006 evt/s` (`1.11 µs/evt` on CUDA).
+- **Edge export (`muon_dnn_volcano.pt2`, `torch.export`):** `175.19 KB`, parity error `0.0`, CPU single-event latency `1,705.6 µs` (`586 evt/s`), batch-1024 `191,583 evt/s` (`5.22 µs/evt` CPU / `5.42 µs/evt` CUDA). Migrated from deprecated `torch.jit` for forward compatibility with PyTorch CPU wheels in CI.
 - **Diagram, UI & tests:** Regenerated `docs/arquitectura_ml_muontoy.png` (20D + Ensemble), added Ensemble row + LOGO Ensemble column + Edge Export card in `app.py`, and added `tests/test_logo_and_edge.py` (3 tests). Suite: **`98 passed`**.

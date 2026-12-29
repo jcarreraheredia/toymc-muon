@@ -1570,12 +1570,13 @@ def _render_ml_eval_panel() -> None:
             )
         edge = report.get("edge_export")
         if edge:
-            st.markdown("##### Exportación Edge / Latencia (TorchScript)")
+            fmt = str(edge.get("export_format", "torch.export (.pt2)"))
+            st.markdown(f"##### Exportación Edge / Latencia ({fmt})")
             ec1, ec2, ec3, ec4 = st.columns(4)
-            ec1.metric("Tamaño artefacto", f"{edge.get('torchscript_size_kb', 0.0):.1f} KB", str(edge.get("torchscript_path", "")))
+            ec1.metric("Tamaño artefacto", f"{edge.get('artifact_size_kb', 0.0):.1f} KB", str(edge.get("artifact_path", "")))
             ec2.metric("Latencia CPU (1 evt)", f"{edge.get('cpu_single_us_per_event', 0.0):.1f} µs", f"{edge.get('cpu_single_events_per_sec', 0):,.0f} evt/s")
             ec3.metric("Throughput lote 1024", f"{edge.get('cpu_batch1024_events_per_sec', 0):,.0f} evt/s", f"{edge.get('cpu_batch1024_us_per_event', 0.0):.2f} µs/evt")
-            ec4.metric("Paridad numérica", f"{edge.get('parity_max_abs_diff', 0.0):.2e}", "ONNX ok" if edge.get("onnx_exported") else "TorchScript")
+            ec4.metric("Paridad numérica", f"{edge.get('parity_max_abs_diff', 0.0):.2e}", "ONNX ok" if edge.get("onnx_exported") else fmt)
     with t_roc:
         st.plotly_chart(make_ml_roc_figure(report), width="stretch")
     with t_sub:
