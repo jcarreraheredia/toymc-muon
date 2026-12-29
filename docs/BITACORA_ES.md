@@ -310,3 +310,8 @@ El proyecto se dividió en dos ramas independientes en GitHub (`jcarreraheredia/
       - Creado `muontoy/robustness.py` con 10 escenarios andinos (`-10 °C`, `+15 °C`, `DCR ×3/×5`, `PDE -20%/-35%`, `fumarole_radon`, `ToF 600 ps` y estrés combinado) evaluando `models/muon_dnn_volcano.pt` congelado (`weights_only=True`).
       - Resultados reales (`models/ml_robustness_report.json`, 800 evt × 10 esc.): nominal `AUC = 0.9268`, media en *shift* `0.9203`, `combined_stress = 0.8890` (vs cortes `0.7130`), peor caso `gain_drop_35pct = 0.8751` (`ΔAUC = -0.0517`, diagnóstico `SENSIBLE`).
       - Añadida pestaña **"Robustez en Campo"** con evaluador de estrés personalizado (`app.py`, `make_ml_robustness_figure`), CLI `python -m muontoy robustness` y `tests/test_robustness.py` (**`95 passed`**).
+  12. **Bloque 4 (Fase 15) — Review general, bibliografía (44 refs), mejora LOGO, Ensemble y exportación Edge (2026-12-29):**
+      - Añadidas 4 referencias verificadas (`[he2016resnet]`, `[guo2017calibration]`, `[sundararajan2017ig]`, `[hendrycks2019robustness]`, **44 referencias** en total).
+      - Agregados 4 observables invariantes (`20D`), *domain jitter* en entrenamiento, ensemble `DNN+GBDT` y exportación `TorchScript` (`muon_dnn_volcano.torchscript.pt`, `123.1 KB`, paridad `0.0`, `605 µs/evt` CPU / `425,006 evt/s` lote 1024).
+      - Re-entrenamiento GTX 1650 CUDA (`60k`): `triangular_bars` LOGO **`0.8313 -> 0.9213`**, ECE **`0.0151 -> 0.0106`**, Ensemble **`0.9545`**, robustez en campo **`SENSIBLE -> ROBUSTO`** (`combined_stress`: `0.8890 -> 0.9376`, caída máx. `-0.0322`).
+      - Diagrama `docs/arquitectura_ml_muontoy.png` regenerado, UI actualizada y `tests/test_logo_and_edge.py` (**`98 passed`**).

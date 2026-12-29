@@ -1482,6 +1482,7 @@ def _render_ml_eval_panel() -> None:
     for key, label in [
         ("residual_dnn", "PyTorch Residual DNN"),
         ("gbdt", "GBDT (HistGradientBoosting)"),
+        ("ensemble_dnn_gbdt", "Ensemble (DNN + GBDT)"),
         ("classical_cuts", "Cortes clásicos (χ²+ToF+kink)"),
     ]:
         m = models.get(key)
@@ -1554,7 +1555,8 @@ def _render_ml_eval_panel() -> None:
                         "DNN AUC": round(float(d.get("roc_auc", 0.0)), 4),
                         "GBDT AUC": round(float(g.get("roc_auc", 0.0)), 4),
                         "DNN Rech@95% [%]": round(100.0 * float(d.get("bkg_rej_at_95_eff", 0.0)), 2),
-                        "LOGO AUC": round(float(l.get("roc_auc", 0.0)), 4) if l else None,
+                        "LOGO DNN AUC": round(float(l.get("roc_auc", 0.0)), 4) if l else None,
+                        "LOGO Ens. AUC": round(float(l.get("ensemble_roc_auc", 0.0)), 4) if (l and "ensemble_roc_auc" in l) else None,
                     }
                 )
             st.dataframe(pd.DataFrame(g_rows), hide_index=True, width="stretch")
@@ -1566,6 +1568,14 @@ def _render_ml_eval_panel() -> None:
                 f"**ROC-AUC = {cv['roc_auc_mean']:.4f} ± {cv['roc_auc_std']:.4f}** · "
                 f"**F1 = {cv['f1_mean']:.4f} ± {cv['f1_std']:.4f}**."
             )
+        edge = report.get("edge_export")
+        if edge:
+            st.markdown("##### Exportación Edge / Latencia (TorchScript)")
+            ec1, ec2, ec3, ec4 = st.columns(4)
+            ec1.metric("Tamaño artefacto", f"{edge.get('torchscript_size_kb', 0.0):.1f} KB", str(edge.get("torchscript_path", "")))
+            ec2.metric("Latencia CPU (1 evt)", f"{edge.get('cpu_single_us_per_event', 0.0):.1f} µs", f"{edge.get('cpu_single_events_per_sec', 0):,.0f} evt/s")
+            ec3.metric("Throughput lote 1024", f"{edge.get('cpu_batch1024_events_per_sec', 0):,.0f} evt/s", f"{edge.get('cpu_batch1024_us_per_event', 0.0):.2f} µs/evt")
+            ec4.metric("Paridad numérica", f"{edge.get('parity_max_abs_diff', 0.0):.2e}", "ONNX ok" if edge.get("onnx_exported") else "TorchScript")
     with t_roc:
         st.plotly_chart(make_ml_roc_figure(report), width="stretch")
     with t_sub:

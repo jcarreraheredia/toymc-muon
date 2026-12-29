@@ -150,7 +150,7 @@ def generate_diagram(
     ax.text(
         9.0,
         6.68,
-        "Flujo completo desde 16 observables físicos del telescopio hasta la probabilidad calibrada P(muón) ∈ [0, 1] · Inspirado en Galgóczi et al. (2024)",
+        "Flujo completo desde 16 observables físicos (+4 invariantes geométricos = 20D) hasta P(muón) ∈ [0, 1] · Galgóczi et al. (2024)",
         ha="center",
         va="center",
         fontsize=9.0,
@@ -162,18 +162,19 @@ def generate_diagram(
     y0 = y_mid - box_h / 2.0
 
     # Etapa 1: 16 Entradas agrupadas
+    in_dim = int(spec.get("input_dim", 20))
     _draw_box(
         ax, 0.35, y0, 2.25, box_h,
-        "1. Entrada (16 features)",
+        f"1. Entrada ({in_dim} features)",
         [
             "Geometría / Plomo (4):",
             "chi2_3d, chi2_xz, chi2_yz, kink",
-            "Topología (4):",
-            "n_layers, span, mult_mean/max",
-            "Calorimetría / SiPM (5):",
-            "edep, asym, std, pe_tot, ratio",
-            "Temporización / Ángulo (3):",
+            "Topología / Calorim. (9):",
+            "layers, span, mult, edep, pe",
+            "ToF / Ángulo (3):",
             "tof_ns, tof_sig, theta_reco",
+            "Invariantes (+4) -> 20D:",
+            "pe/lay, edep/lay, Δmult, pe/E",
         ],
         facecolor="#EFF6FF", edgecolor="#1D4ED8", fontsize_body=6.8,
     )
@@ -187,7 +188,7 @@ def generate_diagram(
             "Ajustado SOLO",
             "en conjunto train",
             "(sin fuga de datos)",
-            "Dimensión: 16",
+            f"Dimensión: {in_dim}",
         ],
         facecolor="#F0FDFA", edgecolor="#0F766E",
     )
@@ -197,7 +198,7 @@ def generate_diagram(
         ax, 5.30, y0 + 0.45, 2.05, 2.35,
         "3. Proyección",
         [
-            "Linear(16 → 64)",
+            f"Linear({in_dim} → 64)",
             "BatchNorm1d(64)",
             "Activación: SiLU",
             "f(u) = u · σ(u)",
@@ -316,11 +317,13 @@ def generate_diagram(
         f"Parámetros entrenables: {total_params:,}  |  Loss: BCEWithLogitsLoss  |  "
         f"Optimizador: AdamW + CosineAnnealingLR + Early Stopping  |  Dispositivo: {dev_used} ({gpu_name})"
     )
+    ens = report.get("models", {}).get("ensemble_dnn_gbdt", {})
     if dnn:
+        ens_txt = f"  |  Ens. AUC = {ens.get('roc_auc', 0):.4f}" if ens else ""
         line2 = (
             f"Geometrías ({len(geoms)}): {', '.join(geoms)}  |  Train/Test: {n_train:,}/{n_test:,}  |  "
-            f"DNN ROC-AUC = {dnn.get('roc_auc', 0):.4f} · ECE = {dnn.get('ece', 0):.4f} · Rech@95% = {100*dnn.get('bkg_rej_at_95_eff', 0):.1f}%  |  "
-            f"GBDT AUC = {gbdt.get('roc_auc', 0):.4f}  |  Cortes clásicos AUC = {cls.get('roc_auc', 0):.4f}"
+            f"DNN AUC = {dnn.get('roc_auc', 0):.4f} · ECE = {dnn.get('ece', 0):.4f} · Rech@95% = {100*dnn.get('bkg_rej_at_95_eff', 0):.1f}%{ens_txt}  |  "
+            f"GBDT = {gbdt.get('roc_auc', 0):.4f}  |  Clásicos = {cls.get('roc_auc', 0):.4f}"
         )
     else:
         line2 = f"Geometrías ({len(geoms)}): {', '.join(geoms)}  |  Ejecuta scripts/train_ml.py para poblar métricas reales."

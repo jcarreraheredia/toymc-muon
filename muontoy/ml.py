@@ -28,6 +28,240 @@ from torch.utils.data import DataLoader, TensorDataset
 from .features import FEATURE_NAMES, SUBTYPE_NAMES, extract_event_features
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[1] / "models" / "muon_dnn_volcano.pt"
+DEFAULT_TORCHSCRIPT_PATH = Path(__file__).resolve().parents[1] / "models" / "muon_dnn_volcano.torchscript.pt"
+
+INVARIANT_FEATURE_NAMES: tuple[str, ...] = (
+    "pe_per_layer_log",
+    "edep_per_layer",
+    "mult_excess",
+    "pe_per_edep_log",
+)
+
+# Índices fijos de los 16 observables base (FEATURE_NAMES)
+_IDX_NLAY = FEATURE_NAMES.index("n_fired_layers")
+_IDX_MEAN_MULT = FEATURE_NAMES.index("mean_layer_multiplicity")
+_IDX_MAX_MULT = FEATURE_NAMES.index("max_layer_multiplicity")
+_IDX_EDEP = FEATURE_NAMES.index("total_edep_mev")
+_IDX_EDEP_STD = FEATURE_NAMES.index("edep_std_mev")
+_IDX_PE = FEATURE_NAMES.index("pe_total")
+
+
+def augment_invariant_features(
+    X: np.ndarray,
+    feature_names: tuple[str, ...] | list[str] = FEATURE_NAMES,
+) -> np.ndarray:
+    """Añade 4 observables invariantes a geometría y escala sobre los 16 base.
+
+    1. `pe_per_layer_log`: log1p(pe_total / max(n_fired_layers, 1))
+    2. `edep_per_layer`: total_edep_mev / max(n_fired_layers, 1)
+    3. `mult_excess`: max(max_layer_multiplicity - mean_layer_multiplicity, 0)
+    4. `pe_per_edep_log`: log1p(pe_total / (total_edep_mev + 0.5))
+    """
+    arr = np.asarray(X, dtype=np.float32)
+    is_1d = arr.ndim == 1
+    if is_1d:
+        arr = arr[None, :]
+    if arr.shape[1] != len(feature_names):
+        return arr[0] if is_1d else arr
+
+    idx = {name: i for i, name in enumerate(feature_names)}
+    n_lay = np.maximum(arr[:, idx["n_fired_layers"]], 1.0)
+    mean_m = arr[:, idx["mean_layer_multiplicity"]]
+    max_m = arr[:, idx["max_layer_multiplicity"]]
+    edep = np.maximum(arr[:, idx["total_edep_mev"]], 0.0)
+    pe = np.maximum(arr[:, idx["pe_total"]], 0.0)
+
+    pe_per_layer = np.log1p(pe / n_lay)
+    edep_per_layer = edep / n_lay
+    mult_excess = np.maximum(max_m - mean_m, 0.0)
+    pe_per_edep = np.log1p(pe / (edep + 0.5))
+
+    extra = np.stack([pe_per_layer, edep_per_layer, mult_excess, pe_per_edep], axis=1).astype(np.float32)
+    out = np.concatenate([arr, extra], axis=1).astype(np.float32)
+    return out[0] if is_1d else out
+
+
+def _augment_invariant_features_torch(x_raw: torch.Tensor) -> torch.Tensor:
+    """Versión PyTorch trazable (TorchScript/ONNX) de `augment_invariant_features`."""
+    n_lay = torch.clamp(x_raw[:, _IDX_NLAY], min=1.0)
+    mean_m = x_raw[:, _IDX_MEAN_MULT]
+    max_m = x_raw[:, _IDX_MAX_MULT]
+    edep = torch.clamp(x_raw[:, _IDX_EDEP], min=0.0)
+    pe = torch.clamp(x_raw[:, _IDX_PE], min=0.0)
+
+    pe_per_layer = torch.log1p(pe / n_lay)
+    edep_per_layer = edep / n_lay
+    mult_excess = torch.clamp(max_m - mean_m, min=0.0)
+    pe_per_edep = torch.log1p(pe / (edep + 0.5))
+    extra = torch.stack([pe_per_layer, edep_per_layer, mult_excess, pe_per_edep], dim=1)
+    return torch.cat([x_raw, extra], dim=1)
+
+
+def _apply_domain_jitter_raw_torch(x_raw: torch.Tensor) -> torch.Tensor:
+    """Aumentación física ligera en entrenamiento para invariancia PDE y multi-geometría."""
+    x = x_raw.clone()
+    bs = x.shape[0]
+    dev = x.device
+    # Variación moderada de ganancia / PDE / acoplamiento óptico (+/-18%)
+    gain = 0.82 + 0.36 * torch.rand(bs, device=dev)
+    x[:, _IDX_PE] = torch.clamp(x[:, _IDX_PE] * gain, min=0.0)
+    edep_gain = 0.90 + 0.20 * torch.rand(bs, device=dev)
+    x[:, _IDX_EDEP] = torch.clamp(x[:, _IDX_EDEP] * edep_gain, min=0.0)
+    x[:, _IDX_EDEP_STD] = torch.clamp(x[:, _IDX_EDEP_STD] * edep_gain, min=0.0)
+    # Desplazamiento común de multiplicidad (simula barras triangulares intercaladas vs simples)
+    shift_mask = (torch.rand(bs, device=dev) < 0.35).to(x.dtype)
+    mult_shift = shift_mask * (-0.3 + 1.3 * torch.rand(bs, device=dev))
+    x[:, _IDX_MEAN_MULT] = torch.clamp(x[:, _IDX_MEAN_MULT] + mult_shift, min=0.0)
+    x[:, _IDX_MAX_MULT] = torch.clamp(x[:, _IDX_MAX_MULT] + mult_shift, min=0.0)
+    return x
+
+
+class MuonInferenceModule(nn.Module):
+    """Wrapper autónomo para exportación edge (TorchScript/ONNX): 16D crudo -> P(muon)."""
+
+    def __init__(
+        self,
+        net: MuonResidualDNN,
+        scaler_mean: np.ndarray | list[float],
+        scaler_std: np.ndarray | list[float],
+        temperature: float,
+        use_invariant_features: bool = True,
+    ) -> None:
+        super().__init__()
+        self.net = net
+        self.use_invariant_features = bool(use_invariant_features)
+        self.register_buffer("scaler_mean", torch.tensor(np.asarray(scaler_mean, dtype=np.float32)))
+        self.register_buffer(
+            "scaler_std",
+            torch.tensor(np.where(np.asarray(scaler_std, dtype=np.float32) < 1e-6, 1.0, np.asarray(scaler_std, dtype=np.float32))),
+        )
+        self.temperature = float(max(temperature, 1e-3))
+
+    def forward(self, x_raw: torch.Tensor) -> torch.Tensor:
+        if self.use_invariant_features:
+            x = _augment_invariant_features_torch(x_raw)
+        else:
+            x = x_raw
+        x_norm = (x - self.scaler_mean) / self.scaler_std
+        logits = self.net(x_norm)
+        return torch.sigmoid(logits / self.temperature)
+
+
+def export_edge_model_and_benchmark(
+    model: MuonResidualDNN,
+    scaler_mean: np.ndarray | list[float],
+    scaler_std: np.ndarray | list[float],
+    temperature: float,
+    output_dir: str | Path,
+    use_invariant_features: bool = True,
+    n_warmup: int = 25,
+    n_iters: int = 200,
+) -> dict[str, Any]:
+    """Exporta el modelo calibrado a TorchScript (+ ONNX si está instalado) y mide latencia."""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    cpu_net = MuonResidualDNN(
+        input_dim=int(model.input_layer[0].in_features),
+        hidden_dim=int(model.input_layer[0].out_features),
+        n_blocks=len(model.blocks),
+        dropout=0.0,
+    ).cpu()
+    cpu_net.load_state_dict({k: v.detach().cpu() for k, v in model.state_dict().items()})
+    cpu_net.eval()
+
+    wrapper = MuonInferenceModule(
+        cpu_net,
+        scaler_mean=scaler_mean,
+        scaler_std=scaler_std,
+        temperature=temperature,
+        use_invariant_features=use_invariant_features,
+    ).cpu()
+    wrapper.eval()
+
+    example_1 = torch.zeros(1, len(FEATURE_NAMES), dtype=torch.float32)
+    traced = torch.jit.trace(wrapper, example_1)
+    ts_path = out_dir / "muon_dnn_volcano.torchscript.pt"
+    traced.save(str(ts_path))
+
+    # Verificación de paridad numérica en lote aleatorio de 32 eventos
+    rng = np.random.default_rng(2026)
+    test_batch = torch.from_numpy(np.abs(rng.normal(loc=5.0, scale=3.0, size=(32, len(FEATURE_NAMES)))).astype(np.float32))
+    with torch.no_grad():
+        ref_out = wrapper(test_batch)
+        ts_out = traced(test_batch)
+    max_diff = float(torch.max(torch.abs(ref_out - ts_out)).item())
+
+    # Benchmark CPU single-event (batch=1)
+    with torch.no_grad():
+        for _ in range(n_warmup):
+            _ = traced(example_1)
+        t0 = time.perf_counter()
+        for _ in range(n_iters):
+            _ = traced(example_1)
+        dt_single = time.perf_counter() - t0
+    cpu_single_us = float((dt_single / n_iters) * 1e6)
+
+    # Benchmark CPU batch (1024 eventos)
+    batch_1024 = test_batch.repeat(32, 1)
+    with torch.no_grad():
+        for _ in range(10):
+            _ = traced(batch_1024)
+        t0 = time.perf_counter()
+        for _ in range(40):
+            _ = traced(batch_1024)
+        dt_batch = time.perf_counter() - t0
+    cpu_batch_us_per_evt = float((dt_batch / (40 * 1024)) * 1e6)
+
+    cuda_batch_us_per_evt: float | None = None
+    if torch.cuda.is_available():
+        cuda_traced = torch.jit.load(str(ts_path), map_location="cuda")
+        cuda_traced.eval()
+        cuda_batch = batch_1024.cuda()
+        with torch.no_grad():
+            for _ in range(10):
+                _ = cuda_traced(cuda_batch)
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            for _ in range(40):
+                _ = cuda_traced(cuda_batch)
+            torch.cuda.synchronize()
+            dt_cuda = time.perf_counter() - t0
+        cuda_batch_us_per_evt = float((dt_cuda / (40 * 1024)) * 1e6)
+
+    onnx_exported = False
+    onnx_path: str | None = None
+    try:
+        import onnx  # noqa: F401
+
+        target_onnx = out_dir / "muon_dnn_volcano.onnx"
+        torch.onnx.export(
+            wrapper,
+            example_1,
+            str(target_onnx),
+            input_names=["features_16d"],
+            output_names=["p_muon"],
+            dynamic_axes={"features_16d": {0: "batch"}, "p_muon": {0: "batch"}},
+            opset_version=17,
+        )
+        onnx_exported = True
+        onnx_path = str(target_onnx)
+    except Exception:
+        onnx_exported = False
+        onnx_path = None
+
+    return {
+        "torchscript_path": str(ts_path.name),
+        "torchscript_size_kb": round(float(ts_path.stat().st_size / 1024.0), 2),
+        "parity_max_abs_diff": round(max_diff, 8),
+        "cpu_single_us_per_event": round(cpu_single_us, 2),
+        "cpu_single_events_per_sec": round(1e6 / max(cpu_single_us, 1e-3), 0),
+        "cpu_batch1024_us_per_event": round(cpu_batch_us_per_evt, 3),
+        "cpu_batch1024_events_per_sec": round(1e6 / max(cpu_batch_us_per_evt, 1e-3), 0),
+        "cuda_batch1024_us_per_event": round(cuda_batch_us_per_evt, 3) if cuda_batch_us_per_evt is not None else None,
+        "onnx_exported": onnx_exported,
+        "onnx_path": onnx_path,
+    }
 
 
 def resolve_device(device: str = "auto") -> torch.device:
@@ -318,12 +552,14 @@ def compute_feature_importance(
     device: torch.device,
     temperature: float = 1.0,
     seed: int = 42,
+    use_invariant_features: bool = False,
 ) -> dict[str, dict[str, float]]:
     """Calcula importancia por permutación (caída ROC-AUC) e Integrated Gradients."""
     from sklearn.metrics import roc_auc_score
 
     rng = np.random.default_rng(seed)
-    X_norm = ((X_test - scaler_mean) / (scaler_std + 1e-6)).astype(np.float32)
+    X_in = augment_invariant_features(X_test, feature_names) if use_invariant_features else X_test
+    X_norm = ((X_in - scaler_mean) / (scaler_std + 1e-6)).astype(np.float32)
 
     model.eval()
     with torch.no_grad():
@@ -333,8 +569,13 @@ def compute_feature_importance(
 
     perm_drop: dict[str, float] = {}
     for j, name in enumerate(feature_names):
-        X_perm = X_norm.copy()
-        rng.shuffle(X_perm[:, j])
+        if use_invariant_features:
+            X_raw_p = X_test.copy()
+            rng.shuffle(X_raw_p[:, j])
+            X_perm = ((augment_invariant_features(X_raw_p, feature_names) - scaler_mean) / (scaler_std + 1e-6)).astype(np.float32)
+        else:
+            X_perm = X_norm.copy()
+            rng.shuffle(X_perm[:, j])
         with torch.no_grad():
             p_logits = model(torch.from_numpy(X_perm).to(device)).cpu().numpy()
         p_probs = _sigmoid_np(p_logits / max(temperature, 1e-3))
@@ -356,7 +597,7 @@ def compute_feature_importance(
             total_grads += x_step.grad.detach()
 
     avg_grads = total_grads / float(n_steps)
-    ig_attr = ((x_sub - baseline) * avg_grads).abs().mean(dim=0).cpu().numpy()
+    ig_attr = ((x_sub - baseline) * avg_grads).abs().mean(dim=0).cpu().numpy()[: len(feature_names)]
     ig_sum = float(np.sum(ig_attr)) or 1.0
     ig_dict = {name: float(ig_attr[j] / ig_sum) for j, name in enumerate(feature_names)}
 
@@ -374,12 +615,18 @@ def extract_layer_activations(
     temperature: float,
     device: torch.device,
     top_k: int = 12,
+    use_invariant_features: bool = False,
 ) -> dict[str, Any]:
     """Ejecuta un paso forward real y captura activaciones intermedias para animación."""
-    raw = np.asarray(x_raw, dtype=np.float32)
+    raw16 = np.asarray(x_raw, dtype=np.float32)
     mean_arr = np.asarray(scaler_mean, dtype=np.float32)
     std_arr = np.asarray(scaler_std, dtype=np.float32)
-    zscore = ((raw - mean_arr) / (std_arr + 1e-6)).astype(np.float32)
+    feat_in = (
+        augment_invariant_features(raw16)
+        if (use_invariant_features or (len(raw16) == len(FEATURE_NAMES) and len(mean_arr) == len(FEATURE_NAMES) + len(INVARIANT_FEATURE_NAMES)))
+        else raw16
+    )
+    zscore = ((feat_in - mean_arr) / (std_arr + 1e-6)).astype(np.float32)
     x_t = torch.from_numpy(zscore).unsqueeze(0).to(device)
 
     model.eval()
@@ -402,8 +649,8 @@ def extract_layer_activations(
         return [round(float(v), 4) for v in arr[:k]]
 
     return {
-        "raw_features": [round(float(v), 4) for v in raw],
-        "zscore_features": [round(float(v), 4) for v in zscore],
+        "raw_features": [round(float(v), 4) for v in raw16[: len(FEATURE_NAMES)]],
+        "zscore_features": [round(float(v), 4) for v in zscore[: len(FEATURE_NAMES)]],
         "proj_activations": _pick(h_proj, top_k),
         "res1_activations": _pick(h_b1, top_k),
         "res1_delta_norm": round(float(torch.linalg.norm(h_b1_delta).item()), 4),
@@ -429,6 +676,11 @@ def _train_single_dnn(
     dev: torch.device,
     seed: int,
     patience: int = 8,
+    X_tr_raw: np.ndarray | None = None,
+    scaler_mean: np.ndarray | None = None,
+    scaler_std: np.ndarray | None = None,
+    use_invariant_features: bool = False,
+    domain_jitter: bool = False,
 ) -> tuple[MuonResidualDNN, dict[str, list[float]], float]:
     torch.manual_seed(seed)
     if dev.type == "cuda":
@@ -437,7 +689,16 @@ def _train_single_dnn(
     # Tensores residentes directamente en VRAM/RAM (evita stall de DataLoader pin_memory en Windows CUDA)
     n_tr = int(X_tr_n.shape[0])
     bs = min(int(batch_size), max(n_tr, 1))
-    X_tr_t = torch.from_numpy(X_tr_n).to(dev)
+    use_jitter = bool(
+        domain_jitter
+        and X_tr_raw is not None
+        and scaler_mean is not None
+        and scaler_std is not None
+        and X_tr_raw.shape[1] == len(FEATURE_NAMES)
+    )
+    X_tr_t = torch.from_numpy(X_tr_raw if use_jitter else X_tr_n).to(dev)  # type: ignore[arg-type]
+    mean_t = torch.from_numpy(np.asarray(scaler_mean, dtype=np.float32)).to(dev) if use_jitter else None
+    std_t = torch.from_numpy(np.asarray(scaler_std, dtype=np.float32)).to(dev) if use_jitter else None
     y_tr_t = torch.from_numpy(y_train.astype(np.float32)).to(dev)
     val_x_t = torch.from_numpy(X_va_n).to(dev)
     val_y_t = torch.from_numpy(y_val.astype(np.float32)).to(dev)
@@ -467,6 +728,11 @@ def _train_single_dnn(
             if idx.numel() < 2:
                 continue
             bx = X_tr_t[idx]
+            if use_jitter and mean_t is not None and std_t is not None:
+                bx = _apply_domain_jitter_raw_torch(bx)
+                if use_invariant_features:
+                    bx = _augment_invariant_features_torch(bx)
+                bx = (bx - mean_t) / std_t
             by = y_tr_t[idx]
             optimizer.zero_grad(set_to_none=True)
             logits = model(bx)
@@ -572,9 +838,11 @@ def train_and_benchmark(
     seed: int = 42,
     run_cv: bool = False,
     run_logo: bool = False,
+    use_invariant_features: bool = True,
+    domain_jitter: bool = True,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    """Entrena `MuonResidualDNN`, `HistGradientBoostingClassifier` y cortes clásicos."""
+    """Entrena `MuonResidualDNN`, `HistGradientBoostingClassifier`, ensemble y cortes clásicos."""
     from sklearn.ensemble import HistGradientBoostingClassifier
     from sklearn.metrics import f1_score, roc_auc_score
     from sklearn.model_selection import StratifiedKFold
@@ -588,11 +856,11 @@ def train_and_benchmark(
         torch.cuda.reset_peak_memory_stats(dev)
 
     bundle = _load_dataset_bundle(dataset_dir_or_dict)
-    X_train = bundle["X_train"]
+    X_train_raw = bundle["X_train"]
     y_train = bundle["y_train"]
-    X_val = bundle["X_val"]
+    X_val_raw = bundle["X_val"]
     y_val = bundle["y_val"]
-    X_test = bundle["X_test"]
+    X_test_raw = bundle["X_test"]
     y_test = bundle["y_test"]
     subtype_test = bundle["subtype_test"]
     feature_names = list(bundle["feature_names"])
@@ -600,6 +868,12 @@ def train_and_benchmark(
     geom_train = bundle.get("geometry_train")
     geom_val = bundle.get("geometry_val")
     geom_test = bundle.get("geometry_test")
+
+    use_inv = bool(use_invariant_features and X_train_raw.shape[1] == len(FEATURE_NAMES))
+    X_train = augment_invariant_features(X_train_raw, feature_names) if use_inv else X_train_raw
+    X_val = augment_invariant_features(X_val_raw, feature_names) if use_inv else X_val_raw
+    X_test = augment_invariant_features(X_test_raw, feature_names) if use_inv else X_test_raw
+    model_feature_names = [*feature_names, *INVARIANT_FEATURE_NAMES] if use_inv else list(feature_names)
 
     # Escalador Z-score ajustado ÚNICAMENTE sobre train (sin fuga de datos)
     scaler_mean = np.mean(X_train, axis=0).astype(np.float32)
@@ -610,13 +884,15 @@ def train_and_benchmark(
     X_va_n = ((X_val - scaler_mean) / scaler_std).astype(np.float32)
     X_te_n = ((X_test - scaler_mean) / scaler_std).astype(np.float32)
 
-    # 1. PyTorch Residual DNN (CUDA-ready)
+    # 1. PyTorch Residual DNN (CUDA-ready + observables invariantes + jitter físico)
     if verbose:
-        print(f"[1/5] Entrenando MuonResidualDNN en {dev}...", flush=True)
+        print(f"[1/5] Entrenando MuonResidualDNN ({X_tr_n.shape[1]}D) en {dev}...", flush=True)
     model, history, best_val_loss = _train_single_dnn(
         X_tr_n, y_train, X_va_n, y_val,
         hidden_dim=hidden_dim, n_blocks=n_blocks, dropout=dropout,
         epochs=epochs, batch_size=batch_size, lr=lr, dev=dev, seed=seed,
+        X_tr_raw=X_train_raw, scaler_mean=scaler_mean, scaler_std=scaler_std,
+        use_invariant_features=use_inv, domain_jitter=domain_jitter,
     )
 
     val_x_t = torch.from_numpy(X_va_n).to(dev)
@@ -636,12 +912,21 @@ def train_and_benchmark(
     dnn_metrics["epochs_trained"] = len(history["train_loss"])
 
     importances = compute_feature_importance(
-        model, X_test, y_test, scaler_mean, scaler_std, feature_names, dev, temperature=temperature, seed=seed
+        model,
+        X_test_raw,
+        y_test,
+        scaler_mean,
+        scaler_std,
+        feature_names,
+        dev,
+        temperature=temperature,
+        seed=seed,
+        use_invariant_features=use_inv,
     )
 
-    # 2. GBDT (HistGradientBoostingClassifier)
+    # 2. GBDT (HistGradientBoostingClassifier) + Ensemble calibrado DNN+GBDT
     if verbose:
-        print("[2/5] Entrenando GBDT + cortes clásicos...", flush=True)
+        print("[2/5] Entrenando GBDT + ensemble + cortes clásicos...", flush=True)
     gbdt = HistGradientBoostingClassifier(
         max_iter=200,
         learning_rate=0.07,
@@ -655,9 +940,15 @@ def train_and_benchmark(
     test_preds_gbdt = (test_probs_gbdt >= gbdt_thr).astype(np.int64)
     gbdt_metrics = _evaluate_predictions(y_test, subtype_test, test_probs_gbdt, test_preds_gbdt, gbdt_thr)
 
-    # 3. Cortes clásicos (sintonizados en validación)
-    cut_params = _tune_classical_cuts(X_val, y_val, feature_names)
-    test_scores_cls, test_preds_cls = evaluate_classical_cuts(X_test, feature_names, params=cut_params)
+    val_probs_ens = 0.5 * val_probs + 0.5 * val_probs_gbdt
+    ens_thr = _find_best_f1_threshold(y_val, val_probs_ens)
+    test_probs_ens = 0.5 * test_probs_dnn + 0.5 * test_probs_gbdt
+    test_preds_ens = (test_probs_ens >= ens_thr).astype(np.int64)
+    ens_metrics = _evaluate_predictions(y_test, subtype_test, test_probs_ens, test_preds_ens, ens_thr)
+
+    # 3. Cortes clásicos (sintonizados en validación sobre observables base 16D)
+    cut_params = _tune_classical_cuts(X_val_raw, y_val, feature_names)
+    test_scores_cls, test_preds_cls = evaluate_classical_cuts(X_test_raw, feature_names, params=cut_params)
     cls_metrics = _evaluate_predictions(y_test, subtype_test, test_scores_cls, test_preds_cls, 0.5)
     cls_metrics["cut_params"] = cut_params
 
@@ -671,6 +962,7 @@ def train_and_benchmark(
             {
                 "residual_dnn": (test_probs_dnn, test_preds_dnn),
                 "gbdt": (test_probs_gbdt, test_preds_gbdt),
+                "ensemble_dnn_gbdt": (test_probs_ens, test_preds_ens),
                 "classical_cuts": (test_scores_cls, test_preds_cls),
             },
         )
@@ -680,6 +972,7 @@ def train_and_benchmark(
     if run_cv:
         if verbose:
             print("[3/5] Validación cruzada (3-fold)...", flush=True)
+        X_cv_raw = np.concatenate([X_train_raw, X_val_raw], axis=0)
         X_cv = np.concatenate([X_train, X_val], axis=0)
         y_cv = np.concatenate([y_train, y_val], axis=0)
         skf = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)
@@ -695,6 +988,8 @@ def train_and_benchmark(
                 y_cv[va_i],
                 hidden_dim=hidden_dim, n_blocks=n_blocks, dropout=dropout,
                 epochs=min(epochs, 20), batch_size=batch_size, lr=lr, dev=dev, seed=seed + f_idx + 1, patience=5,
+                X_tr_raw=X_cv_raw[tr_i], scaler_mean=fm, scaler_std=fs,
+                use_invariant_features=use_inv, domain_jitter=domain_jitter,
             )
             with torch.no_grad():
                 pl = m_f(torch.from_numpy(((X_cv[va_i] - fm) / fs).astype(np.float32)).to(dev)).cpu().numpy()
@@ -717,7 +1012,7 @@ def train_and_benchmark(
             "folds": fold_rows,
         }
 
-    # 6. Leave-One-Geometry-Out (generalización a forma nunca vista)
+    # 6. Leave-One-Geometry-Out (generalización a forma nunca vista: DNN y Ensemble DNN+GBDT)
     logo_results: dict[str, dict[str, Any]] = {}
     if run_logo and geom_train is not None and geom_val is not None and geom_test is not None and len(geom_names) >= 2:
         if verbose:
@@ -738,16 +1033,28 @@ def train_and_benchmark(
                 y_val[va_m],
                 hidden_dim=hidden_dim, n_blocks=n_blocks, dropout=dropout,
                 epochs=min(epochs, 18), batch_size=batch_size, lr=lr, dev=dev, seed=seed + 100 + gid, patience=5,
+                X_tr_raw=X_train_raw[tr_m], scaler_mean=lm, scaler_std=ls,
+                use_invariant_features=use_inv, domain_jitter=domain_jitter,
             )
             with torch.no_grad():
                 ll = m_l(torch.from_numpy(((X_test[te_m] - lm) / ls).astype(np.float32)).to(dev)).cpu().numpy()
             lp = _sigmoid_np(ll)
             lpred = (lp >= 0.5).astype(int)
+
+            g_l = HistGradientBoostingClassifier(max_iter=160, learning_rate=0.07, max_depth=6, random_state=seed + gid)
+            g_l.fit(X_train[tr_m], y_train[tr_m])
+            gp = g_l.predict_proba(X_test[te_m])[:, 1]
+            ep = 0.5 * lp + 0.5 * gp
+            epred = (ep >= 0.5).astype(int)
+
             logo_results[gname] = {
                 "n_test": int(np.sum(te_m)),
                 "roc_auc": float(roc_auc_score(y_test[te_m], lp)),
                 "f1": float(f1_score(y_test[te_m], lpred, zero_division=0)),
                 "bkg_rej_at_95_eff": _bkg_rejection_at_sig_eff(y_test[te_m], lp, 0.95),
+                "ensemble_roc_auc": float(roc_auc_score(y_test[te_m], ep)),
+                "ensemble_f1": float(f1_score(y_test[te_m], epred, zero_division=0)),
+                "ensemble_bkg_rej_at_95_eff": _bkg_rejection_at_sig_eff(y_test[te_m], ep, 0.95),
             }
 
     # 7. Trazas reales de activación capa por capa para el visualizador animado
@@ -757,14 +1064,31 @@ def train_and_benchmark(
         bkg_candidates = np.where(y_test == 0)[0]
     sig_idx = int(sig_candidates[int(np.argmax(test_probs_dnn[sig_candidates]))]) if len(sig_candidates) else 0
     bkg_idx = int(bkg_candidates[int(np.argmin(test_probs_dnn[bkg_candidates]))]) if len(bkg_candidates) else 0
-    sig_trace = extract_layer_activations(model, X_test[sig_idx], scaler_mean, scaler_std, temperature, dev)
+    sig_trace = extract_layer_activations(
+        model, X_test_raw[sig_idx], scaler_mean, scaler_std, temperature, dev, use_invariant_features=use_inv
+    )
     sig_trace["subtype_name"] = SUBTYPE_NAMES.get(int(subtype_test[sig_idx]), "signal_volcano_muon")
     if geom_test is not None and geom_names:
         sig_trace["geometry_name"] = geom_names[int(geom_test[sig_idx])]
-    bkg_trace = extract_layer_activations(model, X_test[bkg_idx], scaler_mean, scaler_std, temperature, dev)
+    bkg_trace = extract_layer_activations(
+        model, X_test_raw[bkg_idx], scaler_mean, scaler_std, temperature, dev, use_invariant_features=use_inv
+    )
     bkg_trace["subtype_name"] = SUBTYPE_NAMES.get(int(subtype_test[bkg_idx]), "background")
     if geom_test is not None and geom_names:
         bkg_trace["geometry_name"] = geom_names[int(geom_test[bkg_idx])]
+
+    out_path = Path(output_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    if verbose:
+        print("[5/5] Guardando checkpoint, exportación edge (TorchScript) y reporte...", flush=True)
+    edge_export = export_edge_model_and_benchmark(
+        model,
+        scaler_mean=scaler_mean,
+        scaler_std=scaler_std,
+        temperature=temperature,
+        output_dir=out_path,
+        use_invariant_features=use_inv,
+    )
 
     n_params = int(sum(p.numel() for p in model.parameters()))
     training_seconds = float(time.perf_counter() - t0)
@@ -779,10 +1103,14 @@ def train_and_benchmark(
         "cuda_peak_memory_mb": round(cuda_peak_mb, 2),
         "seed": int(seed),
         "feature_names": feature_names,
+        "model_feature_names": model_feature_names,
+        "use_invariant_features": use_inv,
+        "domain_jitter": bool(domain_jitter),
         "trained_geometries": geom_names if geom_names else [str(bundle.get("metadata", {}).get("geometry_kind", "triangular_bars"))],
         "architecture_spec": {
             "class_name": "MuonResidualDNN",
-            "input_dim": len(feature_names),
+            "input_dim": int(X_tr_n.shape[1]),
+            "raw_input_dim": len(feature_names),
             "hidden_dim": int(hidden_dim),
             "n_blocks": int(n_blocks),
             "dropout": float(dropout),
@@ -801,6 +1129,7 @@ def train_and_benchmark(
         "models": {
             "residual_dnn": dnn_metrics,
             "gbdt": gbdt_metrics,
+            "ensemble_dnn_gbdt": ens_metrics,
             "classical_cuts": cls_metrics,
         },
         "per_geometry_metrics": per_geom,
@@ -809,19 +1138,16 @@ def train_and_benchmark(
         "feature_importance": importances,
         "training_history": history,
         "sample_traces": {"signal": sig_trace, "background": bkg_trace},
+        "edge_export": edge_export,
     }
 
-    if verbose:
-        print("[5/5] Guardando checkpoint y reporte...", flush=True)
-    out_path = Path(output_dir)
-    out_path.mkdir(parents=True, exist_ok=True)
     ckpt_path = out_path / "muon_dnn_volcano.pt"
     report_path = out_path / "ml_evaluation_report.json"
 
     torch.save(
         {
             "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
-            "input_dim": len(feature_names),
+            "input_dim": int(X_tr_n.shape[1]),
             "hidden_dim": hidden_dim,
             "n_blocks": n_blocks,
             "dropout": dropout,
@@ -830,6 +1156,8 @@ def train_and_benchmark(
             "temperature": float(temperature),
             "threshold": float(dnn_thr),
             "feature_names": feature_names,
+            "model_feature_names": model_feature_names,
+            "use_invariant_features": use_inv,
             "trained_geometries": report["trained_geometries"],
             "device_trained": str(dev),
             "cuda_device_name": report["cuda_device_name"],
@@ -860,6 +1188,7 @@ class MLMuonFilter:
         self.scaler_mean: np.ndarray | None = None
         self.scaler_std: np.ndarray | None = None
         self.temperature: float = 1.0
+        self.use_invariant_features: bool = False
         self.trained_feature_names: tuple[str, ...] = FEATURE_NAMES
 
         # Intentar cargar checkpoint entrenado de PyTorch
@@ -880,6 +1209,7 @@ class MLMuonFilter:
                 self.scaler_mean = np.asarray(ckpt["scaler_mean"], dtype=np.float32)
                 self.scaler_std = np.asarray(ckpt["scaler_std"], dtype=np.float32)
                 self.temperature = float(ckpt.get("temperature", 1.0))
+                self.use_invariant_features = bool(ckpt.get("use_invariant_features", False))
                 if raw_path is None and "threshold" not in config:
                     self.threshold = float(ckpt.get("threshold", self.threshold))
                 self.trained_feature_names = tuple(str(x) for x in ckpt.get("feature_names", FEATURE_NAMES))
@@ -953,12 +1283,18 @@ class MLMuonFilter:
             return 1.0
 
         feat = np.asarray(features, dtype=np.float32)
-        if self.residual_model is not None and self.scaler_mean is not None and self.scaler_std is not None and len(feat) == len(self.scaler_mean):
-            norm = (feat - self.scaler_mean) / (self.scaler_std + 1e-6)
-            x_t = torch.from_numpy(norm).unsqueeze(0).to(self.device)
-            with torch.no_grad():
-                logit = float(self.residual_model(x_t).item())
-            return float(np.clip(_sigmoid_np(np.array([logit / max(self.temperature, 1e-3)]))[0], 0.0, 1.0))
+        if self.residual_model is not None and self.scaler_mean is not None and self.scaler_std is not None:
+            feat_in = (
+                augment_invariant_features(feat)
+                if (self.use_invariant_features and len(feat) == len(FEATURE_NAMES))
+                else feat
+            )
+            if len(feat_in) == len(self.scaler_mean):
+                norm = (feat_in - self.scaler_mean) / (self.scaler_std + 1e-6)
+                x_t = torch.from_numpy(norm).unsqueeze(0).to(self.device)
+                with torch.no_grad():
+                    logit = float(self.residual_model(x_t).item())
+                return float(np.clip(_sigmoid_np(np.array([logit / max(self.temperature, 1e-3)]))[0], 0.0, 1.0))
 
         # Ruta legada (7 features)
         norm_feat = (feat - self.feature_means) / (self.feature_stds + 1e-6)

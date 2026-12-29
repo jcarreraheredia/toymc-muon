@@ -184,3 +184,16 @@ A chronological engineering log documenting the iterative design, physics modeli
 - **Robustness module (`muontoy/robustness.py`):** Added 10 Andean mountain perturbation scenarios (`nominal_0c`, `cold_minus10c`, `warm_15c`, `dcr_3x`, `dcr_5x`, `gain_drop_20pct`, `gain_drop_35pct`, `fumarole_radon`, `timing_jitter_600ps`, `combined_stress`), non-mutating `apply_field_perturbation()`, and `evaluate_model_under_domain_shift()` loading the frozen checkpoint strictly via `weights_only=True`.
 - **Measured benchmark (`models/ml_robustness_report.json`, 800 evt × 10 scenarios):** Nominal `AUC = 0.9268`, mean shifted `AUC = 0.9203`, `all_above_085 = true`, `combined_stress` `AUC = 0.8890` (vs classical cuts `0.7130`), worst scenario `gain_drop_35pct` `AUC = 0.8751` (`ΔAUC = -0.0517`, `status = SENSIBLE`), confirming SiPM PDE/gain drift dominates over DCR or radon noise.
 - **UI, CLI & tests:** Added `make_ml_robustness_figure()` (`muontoy/ui_plots.py`), **"Robustez en Campo"** tab + custom extreme-condition stress tester in `app.py`, `python -m muontoy robustness` CLI subcommand, and `tests/test_robustness.py` (3 tests). Suite: **`95 passed`**.
+
+---
+
+## Phase 15 — Repo Review Bibliography Sync & Block 4: LOGO Generalization, Ensemble & Edge Export (2026-12-29)
+
+- **Repo review & bibliography:** Verified clean git branches, zero security regressions (`weights_only=False` / `allow_pickle=True` = 0 hits outside negative test), and expanded `docs/BIBLIOGRAFIA_ES.md` + `docs/referencias.bib` to **44 verified references** (`[he2016resnet]`, `[guo2017calibration]`, `[sundararajan2017ig]`, `[hendrycks2019robustness]`).
+- **Invariant features, domain jitter & ensemble (`muontoy/ml.py`):** Added 4 geometry/scale-invariant observables (`pe_per_layer_log`, `edep_per_layer`, `mult_excess`, `pe_per_edep_log` -> 20D), mild training-time calibration & multiplicity jitter, and calibrated `ensemble_dnn_gbdt` (`0.5 * DNN + 0.5 * GBDT`).
+- **Retrained on GTX 1650 CUDA (60k events, `184.6 s`, `39.25 MiB` VRAM):**
+  - `triangular_bars` LOGO AUC jumped **`0.8313 -> 0.9213` (+0.0900)**; `bars` `0.9373 -> 0.9417`, `tubes` `0.9172 -> 0.9262`, 3-fold CV `0.9421 ± 0.0011`, DNN ECE **`0.0151 -> 0.0106`**.
+  - Ensemble `AUC = 0.9545` (`Rech@95% = 79.66%`); LOGO Ensemble: `tiles 0.9586`, `hexagons 0.9541`, `bars 0.9515`, `tubes 0.9389`.
+  - Field robustness upgraded **`SENSIBLE -> ROBUSTO`**: `gain_drop_35pct` `0.8751 -> 0.8932` (`ΔAUC = -0.0322`), `combined_stress` **`0.8890 -> 0.9376`**, mean shifted AUC `0.9203 -> 0.9383`.
+- **Edge export (`muon_dnn_volcano.torchscript.pt`):** `123.09 KB`, parity error `0.0`, CPU single-event latency `605.1 µs` (`1,653 evt/s`), batch-1024 `425,006 evt/s` (`1.11 µs/evt` on CUDA).
+- **Diagram, UI & tests:** Regenerated `docs/arquitectura_ml_muontoy.png` (20D + Ensemble), added Ensemble row + LOGO Ensemble column + Edge Export card in `app.py`, and added `tests/test_logo_and_edge.py` (3 tests). Suite: **`98 passed`**.

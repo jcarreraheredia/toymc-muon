@@ -27,6 +27,7 @@ from .ml import (
     MuonResidualDNN,
     _evaluate_predictions,
     _sigmoid_np,
+    augment_invariant_features,
     evaluate_classical_cuts,
     resolve_device,
 )
@@ -136,6 +137,7 @@ def evaluate_model_under_domain_shift(
     scaler_std = np.where(scaler_std < 1e-6, 1.0, scaler_std).astype(np.float32)
     temperature = float(ckpt.get("temperature", 1.0))
     threshold = float(ckpt.get("threshold", 0.5))
+    use_inv = bool(ckpt.get("use_invariant_features", False))
 
     ss = np.random.SeedSequence(int(seed))
     child_seeds = ss.spawn(len(scen_list))
@@ -183,7 +185,8 @@ def evaluate_model_under_domain_shift(
             show_progress,
         )
 
-        X_n = ((X_ev - scaler_mean) / scaler_std).astype(np.float32)
+        X_in = augment_invariant_features(X_ev, FEATURE_NAMES) if use_inv else X_ev
+        X_n = ((X_in - scaler_mean) / scaler_std).astype(np.float32)
         with torch.no_grad():
             logits = net(torch.from_numpy(X_n).to(dev)).cpu().numpy()
         probs_dnn = _sigmoid_np(logits / temperature)

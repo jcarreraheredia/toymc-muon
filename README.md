@@ -3,7 +3,7 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-95%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-98%20passed-brightgreen)
 ![Branch](https://img.shields.io/badge/branch-main%20%3D%20volcano--ml-informational)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
@@ -41,23 +41,25 @@ Building a physical muon telescope requires committing to scintillator bar geome
 
 | Model | ROC-AUC | PR-AUC | F1 | Brier | ECE | Bkg. Rej. @95% |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **PyTorch Residual DNN (CUDA)** | **0.9495** | **0.9350** | **0.8589** | **0.0889** | **0.0151** | **78.69%** |
-| GBDT (`HistGradientBoosting`) | 0.9543 | 0.9423 | 0.8656 | 0.0851 | 0.0107 | 79.94% |
+| **PyTorch Residual DNN (CUDA, 20D)** | **0.9489** | **0.9336** | **0.8592** | **0.0893** | **0.0106** | **78.51%** |
+| **Ensemble (DNN + GBDT)** | **0.9545** | **0.9421** | **0.8642** | **0.0848** | **0.0163** | **79.66%** |
+| GBDT (`HistGradientBoosting`, 20D) | 0.9548 | 0.9433 | 0.8643 | 0.0846 | 0.0127 | 79.54% |
 | Classical Cuts ($\chi^2$ + ToF + kink) | 0.7310 | 0.7138 | 0.5119 | 0.2304 | 0.1473 | 15.39% |
 
-- **Training environment:** `torch 2.14.1+cu126`, **NVIDIA GeForce GTX 1650** (`38.9 MiB` peak VRAM, `134.4 s` total for main model + GBDT + 3-fold CV + 6 Leave-One-Geometry-Out runs).
-- **3-Fold Stratified CV (`MuonResidualDNN`):** `ROC-AUC = 0.9414 ± 0.0015`, `F1 = 0.8508 ± 0.0021`.
-- **Field robustness / domain-shift (`muontoy robustness`, frozen model, 800 events × 10 scenarios):** Nominal `AUC = 0.9268`, mean across 9 shifted mountain scenarios **`0.9203`**, all scenarios `≥ 0.875` (`combined_stress`: **`0.8890`** vs. classical cuts `0.7130`; worst case `gain_drop_35pct`: **`0.8751`**, `ΔAUC = -0.0517`, diagnosis `SENSIBLE`). Full report: `models/ml_robustness_report.json`.
-- **Top features by Integrated Gradients:** `kink_angle_deg` (22.9%), `pe_total` (18.5%), `total_edep_mev` (14.5%), `n_fired_layers` (9.4%), `pe_ratio_max_min` (6.9%).
+- **Training environment:** `torch 2.14.1+cu126`, **NVIDIA GeForce GTX 1650** (`39.25 MiB` peak VRAM, `184.6 s` total for main model + GBDT + Ensemble + 3-fold CV + 6 Leave-One-Geometry-Out runs + TorchScript export, `18,689` params).
+- **3-Fold Stratified CV (`MuonResidualDNN`):** `ROC-AUC = 0.9421 ± 0.0011`, `F1 = 0.8512 ± 0.0018`.
+- **Edge Export (`muon_dnn_volcano.torchscript.pt`):** `123.1 KB`, exact numerical parity `0.0`, CPU single-event latency **`605 µs/evt` (`1,653 evt/s`)**, CPU batch-1024 **`425,006 evt/s`** (`1.11 µs/evt` on CUDA).
+- **Field robustness / domain-shift (`muontoy robustness`, frozen model, 800 events × 10 scenarios):** Nominal `AUC = 0.9254` (`Rech@95% = 70.9%`), mean across 9 shifted mountain scenarios **`0.9383`**, `combined_stress` **`0.9376`** (vs. classical cuts `0.7130`), worst case `gain_drop_35pct`: **`0.8932`** (`ΔAUC = -0.0322`, diagnosis **`ROBUSTO`**, improved from `SENSIBLE`). Full report: `models/ml_robustness_report.json`.
+- **Top features by Integrated Gradients:** `kink_angle_deg`, `pe_total`, `total_edep_mev`, `n_fired_layers`, `pe_ratio_max_min`.
 
-| Geometry | DNN AUC | GBDT AUC | Classical AUC | DNN Rech@95% | LOGO AUC (unseen shape) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `bars` | 0.9501 | 0.9573 | 0.7332 | 80.48% | 0.9373 |
-| `triangular_bars` | 0.9676 | 0.9711 | 0.7245 | 83.52% | 0.8313 |
-| `tubes` | 0.9398 | 0.9436 | 0.6861 | 76.97% | 0.9172 |
-| `pyramids` | 0.9140 | 0.9155 | 0.7400 | 70.30% | 0.8867 |
-| `hexagons` | 0.9574 | 0.9636 | 0.7554 | 81.33% | 0.9466 |
-| `tiles` | 0.9587 | 0.9658 | 0.7809 | 81.58% | 0.9503 |
+| Geometry | DNN AUC | GBDT AUC | Classical AUC | DNN Rech@95% | LOGO DNN AUC | LOGO Ens. AUC |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `bars` | 0.9507 | 0.9570 | 0.7332 | 80.12% | 0.9417 | **0.9515** |
+| `triangular_bars` | **0.9685** | 0.9718 | 0.7245 | 83.76% | **0.9213** *(was 0.8313)* | 0.8952 |
+| `tubes` | 0.9400 | 0.9457 | 0.6861 | 76.97% | 0.9262 | **0.9389** |
+| `pyramids` | 0.9133 | 0.9132 | 0.7400 | 69.70% | 0.8816 | **0.8862** |
+| `hexagons` | 0.9574 | 0.9643 | 0.7554 | 81.09% | 0.9446 | **0.9541** |
+| `tiles` | 0.9568 | 0.9651 | 0.7809 | 81.58% | 0.9474 | **0.9586** |
 
 ### One-Command Reproducibility & CI
 
@@ -164,7 +166,7 @@ Reference runs (`500` events, `seed=12345`) for `volcano_cotopaxi_ml` (with live
 
 ```bash
 python -m pytest -q
-# 95 passed
+# 98 passed
 ```
 
 The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, end-to-end smoke runs, and security/robustness checks (`tests/test_security.py`).
@@ -211,7 +213,7 @@ toymc-muon/
 ├── results/                        # Curated v2.0 reference runs & index
 │   └── README.md
 ├── scripts/                        # Helper CLI, training & diagram scripts
-├── tests/                          # 95 automated pytest unit/physics/ML/security tests
+├── tests/                          # 98 automated pytest unit/physics/ML/security tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher
@@ -231,7 +233,7 @@ See [`JOURNAL.md`](JOURNAL.md) for the full chronological engineering journal ac
 
 ## References
 
-A full verified catalog of **40 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
+A full verified catalog of **44 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
 
 - onsemi (SensL), *C-Series Silicon Photomultipliers (`MICROC-SERIES-D.PDF`)* — `MicroFC-60035-SMT-TA` parameters.
 - Galgóczi, G., Albrecht, G., Hamar, G., & Varga, D. (2024). *Background suppression for volcano muography with machine learning*. Machine Learning: Science and Technology, 5(3), 035032. DOI: [10.1088/2632-2153/ad64a7](https://doi.org/10.1088/2632-2153/ad64a7).
