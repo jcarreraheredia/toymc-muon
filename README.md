@@ -3,7 +3,7 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-74%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-77%20passed-brightgreen)
 ![Branch](https://img.shields.io/badge/branch-volcano--ml-informational)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
@@ -35,24 +35,42 @@ Building a physical muon telescope requires committing to scintillator bar geome
 9. **PyTorch Residual DNN & Benchmarks (`muontoy/ml.py`, `scripts/train_ml.py`)** — CUDA-ready `MuonResidualDNN` (`BCEWithLogitsLoss`, `AdamW`, cosine schedule, temperature calibration) benchmarked against `HistGradientBoostingClassifier` (GBDT) and tuned Classical Cuts, with Permutation ΔAUC and Integrated Gradients interpretability.
 10. **Interactive Streamlit App (`app.py`, `muontoy/ui_plots.py`)** — Dual Book/Lab modes, live 3D 6-shape & multi-plate Pb preview, sidebar controls for volcano placement `detector_position_m` `(x, y, z)` and `tilt_deg` with automatic `guan2015` zenith centering around `90° − tilt_deg`, Volcanic Planner with **"Mapa 3D / Cargar Modelo"** file uploader, and **"Evaluación ML (PyTorch)"** benchmark panel.
 
-### ML Benchmark Results (45,000 events, `configs/volcano_cotopaxi_ml.yaml`, test split `6,750` events)
+### ML Benchmark Results (Unified 60,000 events: 10,000 × 6 geometries, CUDA GTX 1650, test split `9,000` events)
+
+![MuonResidualDNN Architecture](docs/arquitectura_ml_muontoy.png)
 
 | Model | ROC-AUC | PR-AUC | F1 | Brier | ECE | Bkg. Rej. @95% |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **PyTorch Residual DNN** | **0.9660** | **0.9582** | **0.8784** | **0.0737** | **0.0064** | **82.62%** |
-| GBDT (`HistGradientBoosting`) | 0.9654 | 0.9575 | 0.8768 | 0.0743 | 0.0143 | 82.06% |
-| Classical Cuts ($\chi^2$ + ToF + kink) | 0.7416 | 0.7268 | 0.5369 | 0.2169 | 0.1123 | 15.65% |
+| **PyTorch Residual DNN (CUDA)** | **0.9495** | **0.9350** | **0.8589** | **0.0889** | **0.0151** | **78.69%** |
+| GBDT (`HistGradientBoosting`) | 0.9543 | 0.9423 | 0.8656 | 0.0851 | 0.0107 | 79.94% |
+| Classical Cuts ($\chi^2$ + ToF + kink) | 0.7310 | 0.7138 | 0.5119 | 0.2304 | 0.1473 | 15.39% |
 
-Top features by Integrated Gradients: `n_fired_layers` (19.8%), `kink_angle_deg` (18.8%), `chi2_3d` (10.6%), `pe_total` (10.4%), `total_edep_mev` (9.5%).
+- **Training environment:** `torch 2.14.1+cu126`, **NVIDIA GeForce GTX 1650** (`38.9 MiB` peak VRAM, `134.4 s` total for main model + GBDT + 3-fold CV + 6 Leave-One-Geometry-Out runs).
+- **3-Fold Stratified CV (`MuonResidualDNN`):** `ROC-AUC = 0.9414 ± 0.0015`, `F1 = 0.8508 ± 0.0021`.
+- **Top features by Integrated Gradients:** `kink_angle_deg` (22.9%), `pe_total` (18.5%), `total_edep_mev` (14.5%), `n_fired_layers` (9.4%), `pe_ratio_max_min` (6.9%).
 
-### Dataset & Training CLI (CUDA-ready)
+| Geometry | DNN AUC | GBDT AUC | Classical AUC | DNN Rech@95% | LOGO AUC (unseen shape) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bars` | 0.9501 | 0.9573 | 0.7332 | 80.48% | 0.9373 |
+| `triangular_bars` | 0.9676 | 0.9711 | 0.7245 | 83.52% | 0.8313 |
+| `tubes` | 0.9398 | 0.9436 | 0.6861 | 76.97% | 0.9172 |
+| `pyramids` | 0.9140 | 0.9155 | 0.7400 | 70.30% | 0.8867 |
+| `hexagons` | 0.9574 | 0.9636 | 0.7554 | 81.33% | 0.9466 |
+| `tiles` | 0.9587 | 0.9658 | 0.7809 | 81.58% | 0.9503 |
+
+### One-Command Reproducibility & CI
 
 ```bash
-python -m muontoy dataset --config configs/volcano_cotopaxi_ml.yaml --events 45000 --seed 42 --out datasets/volcano_ml_45k
-python scripts/train_ml.py --dataset datasets/volcano_ml_45k --out models --device auto
+# Re-generate 60k 6-geometry dataset, train (CUDA auto), rebuild diagram & run pytest
+python scripts/reproduce_all.py --events-per-geometry 10000 --seed 42 --device auto
+
+# Or step-by-step
+python -m muontoy dataset --all-geometries --events-per-geometry 10000 --seed 42 --out datasets/volcano_ml_multigeom_60k
+python scripts/train_ml.py --dataset datasets/volcano_ml_multigeom_60k --out models --device cuda --cv --logo
+python scripts/generate_ml_diagram.py
 ```
 
-> **Note for NVIDIA GPUs (e.g., GTX 1650):** `train_ml.py` uses CUDA automatically whenever `torch.cuda.is_available()` is `True`. If your Python environment has a `+cpu` PyTorch wheel, install the matching CUDA build from https://pytorch.org/get-started/locally/ and re-run with `--device cuda`.
+Automated verification on GitHub Actions (`.github/workflows/ci.yml`) runs `pytest`, checks the `cos_power: 10.0` invariant in `configs/default.yaml`, and enforces zero emojis on every push/PR.
 
 ---
 
@@ -135,7 +153,7 @@ python scripts/analyze_run.py --dir results/default
 
 ```bash
 python -m pytest -q
-# 74 passed
+# 77 passed
 ```
 
 The test suite covers geometry intersections, inverse-CDF cosmic sampling, Landau & Gaussian energy deposition, SiPM noise/saturation, volcanic background, lead shielding, Deep Learning filter integration, volcano base ToF mode, 3D tracking, geometry scans, and end-to-end smoke runs.

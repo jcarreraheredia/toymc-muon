@@ -135,3 +135,17 @@ A chronological engineering log documenting the iterative design, physics modeli
 - **Preset switching & restore fix (`674ed5b`):** Guarded `st.session_state["sb_preset"]` inside `_sync_sidebar_from_config(..., include_preset=...)` and deferred History restore via `_pending_sidebar_sync` in `_init_session_state()`, eliminating `StreamlitAPIException` when switching presets or restoring historical runs.
 - **Tilted-telescope frame rotation for `guan2015` (`b1d34f5`):** Added `telescope_frame_basis(tilt_deg)` in `muontoy/source.py` to rotate sky rays into the tilted detector frame while keeping exact sky line-of-sight vectors (`los_dx`, `los_dy`, `los_dz`) for 3D volcano ray-tracing in `muontoy/simulate.py`. Repositioned `configs/volcano_cotopaxi_ml.yaml` to a realistic Cotopaxi flank (`[-2300, 0, 1050] m`, `tilt_deg = 18°`), yielding **`51` triggers**, **`35` full crossings**, **`354` rock-absorbed muons**, `E_min = 4.29 TeV`, **`2.86°`** mean angular resolution, and **`10` ML-rejected events** on a 500-event run (`seed = 42`).
 - **Interactive volcano placement & auto-centered zenith (`app.py`):** Added sidebar sliders for `detector_position_m` (`x, y, z`) and altitude control in *Mapa 3D / Cargar Modelo*, plus automatic re-centering of the `guan2015` zenith window around `90° − tilt_deg` (`±14°`) so changing `tilt_deg` preserves detector acceptance. Synced `docs/BITACORA_ES.md`.
+
+---
+
+## Phase 10 — CUDA GTX 1650, Unified 6-Geometry Training, Animated Visualizer & CI (`volcano-ml`, `2026-12-29`)
+
+- **PyTorch CUDA enabled:** Upgraded global Python 3.14 `torch` from `2.13.0+cpu` to **`2.14.1+cu126`** on **NVIDIA GeForce GTX 1650**. Switched `_train_single_dnn` in `muontoy/ml.py` to GPU-resident mini-batching (eliminating Windows `DataLoader(pin_memory=True)` stall).
+- **Unified 60,000-event 6-geometry dataset & CUDA training:** Added `generate_multigeometry_dataset()` (`10,000` × 6 shapes, independent `SeedSequence` splits, `geometry_*` tracking), 3-fold stratified CV, Leave-One-Geometry-Out (LOGO) validation, and `extract_layer_activations()`. Results on 9,000 test events (`38.9 MiB` VRAM, `134.4 s` total for main + GBDT + CV + 6 LOGO):
+  - **PyTorch Residual DNN:** `ROC-AUC = 0.9495`, `PR-AUC = 0.9350`, `F1 = 0.8589`, `ECE = 0.0151`, Rech@95% = **`78.69%`** (best shape: `triangular_bars`, `AUC = 0.9676`, `Rech@95% = 83.52%`).
+  - **GBDT (`HistGradientBoosting`):** `ROC-AUC = 0.9543`, `F1 = 0.8656`, Rech@95% = **`79.94%`**.
+  - **Classical Cuts:** `ROC-AUC = 0.7310`, `F1 = 0.5119`, Rech@95% = **`15.39%`**.
+  - **3-Fold CV:** `ROC-AUC = 0.9414 ± 0.0015`, `F1 = 0.8508 ± 0.0021`.
+  - **LOGO unseen-shape AUC:** `tiles = 0.9503`, `hexagons = 0.9466`, `bars = 0.9373`, `tubes = 0.9172`, `pyramids = 0.8867`, `triangular_bars = 0.8313`.
+- **Animated ML visualizer & HD diagram:** Added 6-step animated forward-pass visualizer (`make_ml_architecture_animation_figure`) and per-geometry chart (`make_ml_per_geometry_figure`) inside `Evaluación ML (PyTorch)`, plus 300 DPI static diagram `docs/arquitectura_ml_muontoy.png` (`scripts/generate_ml_diagram.py`).
+- **GitHub reproducibility & CI:** Added `scripts/reproduce_all.py` and `.github/workflows/ci.yml` (`pytest`, `cos_power: 10.0` invariant, zero-emoji check). Verified: **`77 passed`**.

@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main, volcano-ml, simple-geometry]
+  pull_request:
+    branches: [main, volcano-ml]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies (CPU PyTorch)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+
+      - name: Verify default config invariant (cos_power=10.0)
+        run: |
+          python -c "import pathlib; t = pathlib.Path('configs/default.yaml').read_text(encoding='utf-8'); assert 'cos_power: 10.0' in t, 'cos_power must remain 10.0'"
+
+      - name: Verify zero emojis in repo
+        run: |
+          python -c "
+          import pathlib, re, sys
+          rx = re.compile('[\U0001F300-\U0001FAFF\U00002600-\U000026FF\U00002700-\U000027BF\U0001F1E6-\U0001F1FF\uFE0F]')
+          exts = {'.py', '.md', '.yaml', '.yml', '.txt', '.toml', '.bat', '.sh', '.bib'}
+          hits = []
+          for p in pathlib.Path('.').rglob('*'):
+              if '.git' in p.parts or '__pycache__' in p.parts or p.suffix.lower() not in exts or not p.is_file():
+                  continue
+              for i, line in enumerate(p.read_text(encoding='utf-8', errors='ignore').splitlines(), 1):
+                  if rx.findall(line):
+                      hits.append(f'{p}:{i}')
+          print(f'EMOJI_HITS={len(hits)}')
+          if hits:
+              print('\n'.join(hits[:20]))
+              sys.exit(1)
+          "
+
+      - name: Run pytest suite
+        run: python -m pytest -q
