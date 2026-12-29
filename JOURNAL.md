@@ -197,3 +197,17 @@ A chronological engineering log documenting the iterative design, physics modeli
   - Field robustness upgraded **`SENSIBLE -> ROBUSTO`**: `gain_drop_35pct` `0.8751 -> 0.8932` (`ΔAUC = -0.0322`), `combined_stress` **`0.8890 -> 0.9376`**, mean shifted AUC `0.9203 -> 0.9383`.
 - **Edge export (`muon_dnn_volcano.pt2`, `torch.export`):** `175.19 KB`, parity error `0.0`, CPU single-event latency `1,705.6 µs` (`586 evt/s`), batch-1024 `191,583 evt/s` (`5.22 µs/evt` CPU / `5.42 µs/evt` CUDA). Migrated from deprecated `torch.jit` for forward compatibility with PyTorch CPU wheels in CI.
 - **Diagram, UI & tests:** Regenerated `docs/arquitectura_ml_muontoy.png` (20D + Ensemble), added Ensemble row + LOGO Ensemble column + Edge Export card in `app.py`, and added `tests/test_logo_and_edge.py` (3 tests). Suite: **`98 passed`**.
+
+---
+
+## Phase 16 — Block 5: Verifiable Cost vs. Performance Comparator & Bibliography (52 refs) (2026-12-29)
+
+- **Cost economics module (`muontoy/economics.py`):** Implemented exact solid-volume calculations for all 6 geometries (`box`, `triangular_bar`, `tube`, `pyramid` frustum, `hexagon`), strict separation between verifiable catalog/literature costs (`SiPM MicroFC-60035` `$27.78/u`, extruded scintillator `$10/kg` vs cast `$60/kg`, optional `Kuraray Y-11` WLS `$6/m`, commercial 99.9% Pb `$5.5/kg`) and configurable RFQ assumptions (`DAQ/AFE`, CNC machining, Andean field logistics — defaulting to `$0` in `verifiable_only`).
+- **Standardized 6-geometry benchmark (`muontoy cost-compare --profile verifiable_only --events 500 --seed 12345`):**
+  - `bars` (40 SiPMs, `2.56 kg`, extruded): **`$1,136.78`**, eff `0.030`, res **`7.63°`**, DNN AUC `0.9507` (**Pareto ML & Angular**).
+  - `hexagons` (36 SiPMs, `2.91 kg`, cast): `$1,174.46`, eff `0.020`, res `40.78°`, DNN AUC `0.9574` (**Pareto ML**).
+  - `tiles` (36 SiPMs, `3.68 kg`, cast): `$1,221.05`, eff **`0.048`**, res `14.72°`, DNN AUC `0.9568` (**Pareto Efficiency**).
+  - `pyramids` (36 SiPMs, `4.12 kg`, cast): `$1,247.56`, eff `0.022`, res `40.40°`, DNN AUC `0.9133`.
+  - `tubes` (56 SiPMs, `4.86 kg`, cast): `$1,847.24`, eff `0.026`, res `10.34°`, DNN AUC `0.9400`.
+  - `triangular_bars` (88 SiPMs, `4.32 kg`, extruded): `$2,487.85`, eff `0.026`, res `19.60°`, DNN AUC **`0.9685`** (**Pareto ML**).
+- **UI, CLI, bibliography & tests:** Added `make_cost_pareto_figure()` (`muontoy/ui_plots.py`), **"Costo vs. Rendimiento"** panel with editable RFQ assumptions + CSV export + source traceability table (`app.py`), `python -m muontoy cost-compare` CLI subcommand, 8 newly verified references (`[pladalmau2001]`, `[axani2018cosmicwatch]`, `[axani2025v3x]`, `[vanamelrooij2022blosm]`, `[ambrosi2013muray]`, `[baccani2019mima]`, `[penarodriguez2020mute]`, `[penarodriguez2023sipm]` -> **52 references** total), and `tests/test_economics.py` (3 tests). Suite: **`101 passed`**.

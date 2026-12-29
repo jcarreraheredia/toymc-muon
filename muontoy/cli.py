@@ -332,12 +332,63 @@ def build_parser() -> argparse.ArgumentParser:
     rob_parser.add_argument("--quick", action="store_true", help="Evaluar solo los 4 escenarios principales.")
     rob_parser.add_argument("--out", default="models/ml_robustness_report.json")
 
+    cost_parser = subparsers.add_parser(
+        "cost-compare", help="Comparar costo BOM verificable vs. rendimiento de las 6 geometrias."
+    )
+    cost_parser.add_argument(
+        "--profile",
+        default="verifiable_only",
+        choices=["verifiable_only", "academic_field_estimate", "retail_ej200_direct"],
+    )
+    cost_parser.add_argument("--events", type=int, default=500)
+    cost_parser.add_argument("--seed", type=int, default=12345)
+    cost_parser.add_argument("--include-lead", action="store_true")
+    cost_parser.add_argument("--daq-usd-per-ch", type=float, default=None)
+    cost_parser.add_argument("--out", default="results/cost_comparison.json")
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "cost-compare":
+        import json
+
+        from .economics import compare_geometries_cost_performance, get_profile_assumptions
+
+        assumptions = get_profile_assumptions(str(args.profile))
+        if args.daq_usd_per_ch is not None:
+            assumptions.daq_usd_per_ch = max(0.0, float(args.daq_usd_per_ch))
+        comp = compare_geometries_cost_performance(
+            assumptions=assumptions,
+            n_events=int(args.events),
+            seed=int(args.seed),
+            include_lead=bool(args.include_lead),
+        )
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(comp, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        print(f"\nComparador Costo vs. Rendimiento ({args.profile}, {args.events} evt/geom) -> {out_path}")
+        print("-" * 102)
+        print(
+            f"{'Geometria':<17} {'SiPM':>5} {'Masa[kg]':>8} {'Verif[$]':>9} "
+            f"{'RFQ[$]':>8} {'Total[$]':>9} {'Ef.Glob':>8} {'ResAng':>7} {'DNN AUC':>8} {'Pareto':>7}"
+        )
+        print("-" * 102)
+        for r in comp["rows"]:
+            ang = f"{r['mean_angular_resolution_deg']:.2f}d" if r["mean_angular_resolution_deg"] is not None else "n/a"
+            auc = f"{r['dnn_roc_auc']:.4f}" if r["dnn_roc_auc"] is not None else "n/a"
+            par = "ML" if r["pareto_ml"] else ("Ang" if r["pareto_angular"] else "-")
+            print(
+                f"{r['geometry']:<17} {r['n_sipm']:>5d} {r['scint_mass_kg']:>8.2f} "
+                f"{r['verifiable_cost_usd']:>9.2f} {r['configurable_rfq_cost_usd']:>8.2f} "
+                f"{r['total_cost_usd']:>9.2f} {r['overall_efficiency']:>8.3f} {ang:>7} {auc:>8} {par:>7}"
+            )
+        print("-" * 102)
+        return 0
 
     if args.command == "robustness":
         from .robustness import (

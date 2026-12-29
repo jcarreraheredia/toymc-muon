@@ -2217,3 +2217,130 @@ def make_ml_robustness_figure(rob_report: dict[str, Any]) -> go.Figure:
         legend=dict(orientation="h", yanchor="top", y=-0.26, xanchor="center", x=0.5),
     )
     return fig
+
+
+def make_cost_pareto_figure(
+    comparison: dict[str, Any],
+    y_metric: str = "dnn_roc_auc",
+) -> go.Figure:
+    """Frontera de Pareto (costo vs. rendimiento) y desglose BOM de las 6 geometrias."""
+    rows = comparison.get("rows", [])
+    metric_meta = {
+        "dnn_roc_auc": ("DNN ROC-AUC (60k)", "ROC-AUC", True, "pareto_ml"),
+        "logo_dnn_auc": ("LOGO DNN ROC-AUC", "LOGO AUC", True, "pareto_ml"),
+        "overall_efficiency": ("Eficiencia global", "Eficiencia", True, "pareto_efficiency"),
+        "mean_angular_resolution_deg": ("Resolucion angular [deg] (menor es mejor)", "Res. angular [deg]", False, "pareto_angular"),
+    }
+    y_label, short_lbl, maximize, pareto_key = metric_meta.get(y_metric, metric_meta["dnn_roc_auc"])
+
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        column_widths=[0.54, 0.46],
+        horizontal_spacing=0.12,
+        subplot_titles=(f"Costo BOM vs. {short_lbl}", "Desglose verificable vs. RFQ [USD]"),
+    )
+
+    valid_pts = [r for r in rows if r.get(y_metric) is not None]
+    if valid_pts:
+        # Calcular frontera especifica para la metrica seleccionada
+        from .economics import compute_pareto_frontier
+
+        p_flags = compute_pareto_frontier(
+            valid_pts,
+            cost_key="total_cost_usd",
+            perf_key=y_metric,
+            maximize_perf=maximize,
+        )
+        x_all = [float(r["total_cost_usd"]) for r in valid_pts]
+        y_all = [float(r[y_metric]) for r in valid_pts]
+        labels = [SHAPE_LABELS.get(str(r["geometry"]), str(r["geometry"])) for r in valid_pts]
+        sizes = [max(14, min(32, int(0.32 * float(r["n_sipm"]) + 10))) for r in valid_pts]
+        colors = [ACCENT_TEAL if pf else ACCENT_BLUE for pf in p_flags]
+        hover = [
+            f"<b>{SHAPE_LABELS.get(str(r['geometry']), str(r['geometry']))}</b><br>"
+            f"Costo total: ${r['total_cost_usd']:,.2f} USD<br>"
+            f"Verificable: ${r['verifiable_cost_usd']:,.2f} | RFQ: ${r['configurable_rfq_cost_usd']:,.2f}<br>"
+            f"SiPMs: {r['n_sipm']} | Masa: {r['scint_mass_kg']:.2f} kg<br>"
+            f"{short_lbl}: {float(r[y_metric]):.4f}<br>"
+            f"Pareto: {'Si' if pf else 'No'}<extra></extra>"
+            for r, pf in zip(valid_pts, p_flags)
+        ]
+
+        frontier_pts = sorted(
+            [(float(r["total_cost_usd"]), float(r[y_metric])) for r, pf in zip(valid_pts, p_flags) if pf],
+            key=lambda p: p[0],
+        )
+        if len(frontier_pts) >= 2:
+            fig.add_trace(
+                go.Scatter(
+                    x=[p[0] for p in frontier_pts],
+                    y=[p[1] for p in frontier_pts],
+                    mode="lines",
+                    name="Frontera de Pareto",
+                    line=dict(color=ACCENT_TEAL, width=2.2, dash="dash"),
+                    hoverinfo="skip",
+                ),
+                row=1,
+                col=1,
+            )
+
+        fig.add_trace(
+            go.Scatter(
+                x=x_all,
+                y=y_all,
+                mode="markers+text",
+                text=labels,
+                textposition="top center",
+                textfont=dict(size=10, color=PRIMARY_BLUE),
+                marker=dict(size=sizes, color=colors, line=dict(color="#FFFFFF", width=1.4), opacity=0.92),
+                name=f"Geometrias ({pareto_key})",
+                hovertemplate=hover,
+                showlegend=False,
+            ),
+            row=1,
+            col=1,
+        )
+
+    # Panel derecho: barras apiladas verificables vs RFQ
+    geom_labels = [SHAPE_LABELS.get(str(r["geometry"]), str(r["geometry"])) for r in rows]
+    stack_specs = [
+        ("sipm_usd", "SiPM [Catalogo]", ACCENT_BLUE),
+        ("scintillator_usd", "Centellador [Lit.]", ACCENT_TEAL),
+        ("wls_fiber_usd", "Fibra WLS [Lit.]", ACCENT_GREEN),
+        ("lead_usd", "Plomo [Catalogo]", "#475569"),
+        ("daq_usd", "DAQ / AFE [RFQ]", ACCENT_AMBER),
+        ("custom_machining_usd", "Mecanizado [RFQ]", "#D97706"),
+        ("fixed_field_usd", "Campo [RFQ]", "#94A3B8"),
+    ]
+    for bkey, label, color in stack_specs:
+        vals = [float(r.get("breakdown", {}).get(bkey, 0.0)) for r in rows]
+        if any(v > 0.0 for v in vals):
+            fig.add_trace(
+                go.Bar(
+                    x=geom_labels,
+                    y=vals,
+                    name=label,
+                    marker_color=color,
+                ),
+                row=1,
+                col=2,
+            )
+
+    fig.update_xaxes(title_text="Costo BOM total [USD]", row=1, col=1)
+    fig.update_yaxes(title_text=y_label, row=1, col=1)
+    fig.update_xaxes(tickangle=-25, row=1, col=2)
+    fig.update_yaxes(title_text="USD", row=1, col=2)
+    fig.update_layout(
+        title=dict(
+            text="Comparador Costo vs. Rendimiento — 6 geometrias de centelladores",
+            x=0.02,
+            font=dict(size=16, color=PRIMARY_BLUE),
+        ),
+        template="plotly_white",
+        barmode="stack",
+        height=520,
+        margin=dict(l=64, r=32, t=76, b=115),
+        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="center", x=0.5),
+    )
+    return fig

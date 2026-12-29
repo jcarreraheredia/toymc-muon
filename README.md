@@ -33,7 +33,8 @@ Building a physical muon telescope requires committing to scintillator bar geome
 7. **3D Heterogeneous Volcano & Multi-Format Loader (`muontoy/volcano.py`, `muontoy/volcano_model.py`, `muontoy/tomography.py`)** — `ParametricVolcano3D` (dense basement + andesitic edifice + low-density conduit/chamber), loaders for `.asc`, `.csv`, `.xyz`, `.npz`, `.npy`, `.tif/.tiff`, `.obj`, and `.stl` (DEM, voxel 3D, and triangular mesh via Möller–Trumbore), Groom et al. (2001) stochastic rock propagation, and **regularized 2D Tikhonov / MAP tomographic density inversion (`muontoy invert`)** with optional joint gravimetry coupling (Tarantola 2005; Nishiyama et al. 2014).
 8. **16-Feature Dataset Pipeline (`muontoy/features.py`, `muontoy/dataset.py`)** — Stratified 70/15/15 `train/val/test` splits across 5 populations (`signal_volcano_muon`, `soft_scattered_muon`, `backward_sky_muon`, `gamma_compton_em`, `accidental_sipm_noise`) using independent RNG streams.
 9. **PyTorch Residual DNN & Benchmarks (`muontoy/ml.py`, `scripts/train_ml.py`)** — CUDA-ready `MuonResidualDNN` (`BCEWithLogitsLoss`, `AdamW`, cosine schedule, temperature calibration) benchmarked against `HistGradientBoostingClassifier` (GBDT) and tuned Classical Cuts, with Permutation ΔAUC and Integrated Gradients interpretability.
-10. **Interactive Streamlit App (`app.py`, `muontoy/ui_plots.py`)** — Dual Book/Lab modes, live 3D 6-shape & multi-plate Pb preview, sidebar controls for volcano placement `detector_position_m` `(x, y, z)` and `tilt_deg` with automatic `guan2015` zenith centering around `90° − tilt_deg`, Volcanic Planner with **"Mapa 3D / Cargar Modelo"** file uploader, and **"Evaluación ML (PyTorch)"** benchmark panel.
+10. **Interactive Streamlit App (`app.py`, `muontoy/ui_plots.py`)** — Dual Book/Lab modes, live 3D 6-shape & multi-plate Pb preview, sidebar controls for volcano placement `detector_position_m` `(x, y, z)` and `tilt_deg` with automatic `guan2015` zenith centering around `90° − tilt_deg`, Volcanic Planner with **"Mapa 3D / Cargar Modelo"** file uploader, **"Evaluación ML (PyTorch)"** benchmark panel, and **"Costo vs. Rendimiento"** Pareto comparator.
+11. **Verifiable Cost vs. Performance Comparator (`muontoy/economics.py`, `muontoy cost-compare`)** — Exact solid-geometry volumes/masses, SiPM counts, and transparent separation between public catalog/literature hardware costs (`MicroFC-60035`, extruded vs. cast scintillator, optional `Kuraray Y-11` WLS, 99.9% Pb) and user-configurable RFQ assumptions (`DAQ/AFE`, CNC machining, field logistics), plotting Pareto frontiers across all 6 geometries.
 
 ### ML Benchmark Results (Unified 60,000 events: 10,000 × 6 geometries, CUDA GTX 1650, test split `9,000` events)
 
@@ -180,7 +181,7 @@ toymc-muon/
 ├── .streamlit/config.toml          # Streamlit theme & server defaults
 ├── configs/                        # YAML presets (default, beam, tiles)
 ├── docs/                           # PDF manuals, bibliography & Spanish logs
-│   ├── BIBLIOGRAFIA_ES.md          # Verified bibliography (38 references)
+│   ├── BIBLIOGRAFIA_ES.md          # Verified bibliography (52 references)
 │   ├── BITACORA_ES.md
 │   ├── DEPLOY_WINDOWS_ES.md        # Windows double-click & cloud deploy guide
 │   ├── PRESENTACION_ES.md
@@ -193,8 +194,9 @@ toymc-muon/
 │   └── Resumen_Ejecutivo_Bullet_Points.pdf
 ├── muontoy/                        # Core simulation package
 │   ├── background.py               # Volcanic gamma & radon background
-│   ├── cli.py                      # CLI entry point (run, scan)
+│   ├── cli.py                      # CLI entry point (run, scan, invert, robustness, cost-compare)
 │   ├── config.py                   # YAML validation & defaults
+│   ├── economics.py                # Verifiable BOM & 6-geometry Pareto comparator
 │   ├── energy_loss.py              # Constant/Gaussian & Landau dE/dx
 │   ├── geometry.py                 # Bars, tiles, ray-box slab intersection
 │   ├── light.py                    # Scintillation yield & optical attenuation
@@ -213,7 +215,7 @@ toymc-muon/
 ├── results/                        # Curated v2.0 reference runs & index
 │   └── README.md
 ├── scripts/                        # Helper CLI, training & diagram scripts
-├── tests/                          # 98 automated pytest unit/physics/ML/security tests
+├── tests/                          # 101 automated pytest unit/physics/ML/security tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher
@@ -233,7 +235,7 @@ See [`JOURNAL.md`](JOURNAL.md) for the full chronological engineering journal ac
 
 ## References
 
-A full verified catalog of **44 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
+A full verified catalog of **52 references** mapped directly to every module and equation is maintained in [`docs/BIBLIOGRAFIA_ES.md`](docs/BIBLIOGRAFIA_ES.md) and [`docs/referencias.bib`](docs/referencias.bib) (BibTeX). Core sources include:
 
 - onsemi (SensL), *C-Series Silicon Photomultipliers (`MICROC-SERIES-D.PDF`)* — `MicroFC-60035-SMT-TA` parameters.
 - Galgóczi, G., Albrecht, G., Hamar, G., & Varga, D. (2024). *Background suppression for volcano muography with machine learning*. Machine Learning: Science and Technology, 5(3), 035032. DOI: [10.1088/2632-2153/ad64a7](https://doi.org/10.1088/2632-2153/ad64a7).

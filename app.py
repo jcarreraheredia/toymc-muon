@@ -34,6 +34,14 @@ import streamlit as st
 import yaml
 
 from muontoy.background import ENVIRONMENTS
+from muontoy.economics import (
+    COST_PROFILES,
+    COST_SOURCES_METADATA,
+    CostAssumptions,
+    compare_geometries_cost_performance,
+    estimate_detector_bom,
+    get_profile_assumptions,
+)
 from muontoy.geometry import build_detector
 from muontoy.output import save_run
 from muontoy.robustness import evaluate_model_under_domain_shift
@@ -62,6 +70,7 @@ from muontoy.ui_plots import (
     get_presets,
     list_saved_runs,
     make_angular_res_figure,
+    make_cost_pareto_figure,
     make_detector_3d_figure,
     make_edep_figure,
     make_energy_vs_pe_figure,
@@ -110,6 +119,7 @@ PANEL_PLOTS = "Gráficas"
 PANEL_HISTORY = "Historial de sesión"
 PANEL_VOLCANO = "Planificador Volcán"
 PANEL_ML = "Evaluación ML (PyTorch)"
+PANEL_COST = "Costo vs. Rendimiento"
 PANEL_SCAN = "Barridos (Zoom)"
 PANEL_SAVED = "Corridas guardadas"
 PANEL_EXPORT = "Guardar / Exportar"
@@ -1652,6 +1662,201 @@ def _render_ml_eval_panel() -> None:
                 cm3.metric("Rechazo @95%", f"{100.0 * c_res['residual_dnn']['bkg_rej_at_95_eff']:.1f}%")
 
 
+def _render_cost_panel(active_cfg: dict[str, Any]) -> None:
+    st.markdown("#### Costo vs. Rendimiento (6 geometrías de centelladores)")
+    st.caption(
+        "Separa estrictamente partidas con fuente verificada (catálogos públicos y literatura científica) "
+        "de partidas que requieren cotización directa (RFQ) o dependen de la logística local."
+    )
+
+    profile_keys = list(COST_PROFILES.keys())
+    selected_profile = st.selectbox(
+        "Perfil de referencia de costos",
+        options=profile_keys,
+        index=0,
+        format_func=lambda k: COST_PROFILES[k]["label"],
+        key="cost_profile_key",
+    )
+    st.info(COST_PROFILES[selected_profile]["description"])
+
+    base_a = get_profile_assumptions(selected_profile)
+    with st.expander("Configurar precios unitarios y supuestos RFQ", expanded=False):
+        cc1, cc2, cc3 = st.columns(3)
+        sipm_u = cc1.number_input(
+            "SiPM MicroFC-60035 [USD/u] [Catálogo]",
+            min_value=0.0,
+            max_value=500.0,
+            value=float(base_a.sipm_usd_per_ch),
+            step=1.0,
+            key=f"cost_sipm_{selected_profile}",
+        )
+        ext_kg = cc1.number_input(
+            "Centellador extruido [USD/kg] [Lit.]",
+            min_value=0.0,
+            max_value=500.0,
+            value=float(base_a.scint_extruded_usd_per_kg),
+            step=1.0,
+            key=f"cost_ext_{selected_profile}",
+        )
+        cast_kg = cc1.number_input(
+            "Centellador colado [USD/kg] [Lit.]",
+            min_value=0.0,
+            max_value=1000.0,
+            value=float(base_a.scint_cast_usd_per_kg),
+            step=5.0,
+            key=f"cost_cast_{selected_profile}",
+        )
+        wls_m = cc2.number_input(
+            "Fibra WLS Kuraray Y-11 [USD/m] [Lit.]",
+            min_value=0.0,
+            max_value=100.0,
+            value=float(base_a.wls_fiber_usd_per_m),
+            step=0.5,
+            key=f"cost_wls_{selected_profile}",
+        )
+        lead_kg = cc2.number_input(
+            "Plomo blindaje [USD/kg] [Catálogo]",
+            min_value=0.0,
+            max_value=100.0,
+            value=float(base_a.lead_usd_per_kg),
+            step=0.5,
+            key=f"cost_lead_{selected_profile}",
+        )
+        use_ext = cc2.checkbox(
+            "Usar extrusión en barras/triangulares",
+            value=bool(base_a.use_extruded_when_possible),
+            key=f"cost_use_ext_{selected_profile}",
+        )
+        use_wls = cc2.checkbox(
+            "Incluir fibra WLS en barras/tubos",
+            value=bool(base_a.use_wls_for_bars),
+            key=f"cost_use_wls_{selected_profile}",
+        )
+        daq_ch = cc3.number_input(
+            "Electrónica DAQ/AFE [USD/canal] [RFQ]",
+            min_value=0.0,
+            max_value=500.0,
+            value=float(base_a.daq_usd_per_ch),
+            step=5.0,
+            key=f"cost_daq_{selected_profile}",
+        )
+        mach_pc = cc3.number_input(
+            "Mecanizado CNC no extruible [USD/pz] [RFQ]",
+            min_value=0.0,
+            max_value=500.0,
+            value=float(base_a.custom_machining_usd_per_piece),
+            step=2.0,
+            key=f"cost_mach_{selected_profile}",
+        )
+        fixed_usd = cc3.number_input(
+            "Costos fijos de campo [USD] [RFQ]",
+            min_value=0.0,
+            max_value=50000.0,
+            value=float(base_a.fixed_field_usd),
+            step=100.0,
+            key=f"cost_fixed_{selected_profile}",
+        )
+
+    assumptions = CostAssumptions(
+        profile_key=selected_profile,
+        sipm_usd_per_ch=sipm_u,
+        scint_extruded_usd_per_kg=ext_kg,
+        scint_cast_usd_per_kg=cast_kg,
+        use_extruded_when_possible=use_ext,
+        use_wls_for_bars=use_wls,
+        wls_fiber_usd_per_m=wls_m,
+        lead_usd_per_kg=lead_kg,
+        daq_usd_per_ch=daq_ch,
+        custom_machining_usd_per_piece=mach_pc,
+        fixed_field_usd=fixed_usd,
+    )
+
+    st.markdown("##### BOM del detector actual")
+    curr_bom = estimate_detector_bom(active_cfg, assumptions=assumptions)
+    qty = curr_bom["quantities"]
+    bk1, bk2, bk3, bk4 = st.columns(4)
+    bk1.metric("Hardware verificable", f"${curr_bom['verifiable_cost_usd']:,.2f}", f"{qty['n_sipm']} SiPMs")
+    bk2.metric("Supuestos RFQ", f"${curr_bom['configurable_rfq_cost_usd']:,.2f}", f"{qty['non_extrudable_pieces']} pz no extr.")
+    bk3.metric("Total estimado", f"${curr_bom['total_cost_usd']:,.2f}", f"${curr_bom['cost_per_channel_usd']:,.2f}/canal")
+    bk4.metric("Masa centellador", f"{qty['scint_mass_kg']:.2f} kg", f"{qty['scint_volume_cm3']:,.0f} cm³")
+
+    bd = curr_bom["breakdown"]
+    bom_df = pd.DataFrame(
+        [
+            {"Partida": "SiPM (MicroFC-60035)", "Tipo": "Catálogo", "Cantidad": f"{qty['n_sipm']} canales", "Subtotal [USD]": bd["sipm_usd"]},
+            {"Partida": f"Centellador ({curr_bom['scint_process']})", "Tipo": "Literatura", "Cantidad": f"{qty['scint_mass_kg']:.3f} kg", "Subtotal [USD]": bd["scintillator_usd"]},
+            {"Partida": "Fibra WLS (Kuraray Y-11)", "Tipo": "Literatura", "Cantidad": f"{qty['wls_length_m']:.2f} m" if assumptions.use_wls_for_bars else "No activa", "Subtotal [USD]": bd["wls_fiber_usd"]},
+            {"Partida": "Blindaje plomo (99.9% Pb)", "Tipo": "Catálogo / USGS", "Cantidad": f"{qty['lead_mass_kg']:.2f} kg", "Subtotal [USD]": bd["lead_usd"]},
+            {"Partida": "DAQ / AFE", "Tipo": "Configurable / RFQ", "Cantidad": f"{qty['n_sipm']} canales", "Subtotal [USD]": bd["daq_usd"]},
+            {"Partida": "Mecanizado CNC / pulido", "Tipo": "Configurable / RFQ", "Cantidad": f"{qty['non_extrudable_pieces']} piezas", "Subtotal [USD]": bd["custom_machining_usd"]},
+            {"Partida": "Logística / gabinete campo", "Tipo": "Configurable / RFQ", "Cantidad": "1 sistema", "Subtotal [USD]": bd["fixed_field_usd"]},
+        ]
+    )
+    st.dataframe(bom_df, hide_index=True, width="stretch")
+
+    st.divider()
+    st.markdown("##### Comparación estandarizada de las 6 geometrías (Pareto)")
+    fc1, fc2, fc3 = st.columns([1.4, 1.0, 1.4])
+    n_evt_cmp = fc1.slider("Eventos cósmicos por geometría", 200, 1500, 400, 100, key="cost_cmp_events")
+    inc_lead_cmp = fc2.checkbox("Incluir placa Pb (2 cm)", value=False, key="cost_cmp_lead")
+    run_cmp = fc3.button("Ejecutar comparación de las 6 geometrías", type="primary", width="stretch", key="cost_cmp_btn")
+
+    if run_cmp:
+        with st.spinner(f"Simulando 6 geometrías ({n_evt_cmp} eventos c/u) y calculando frontera de Pareto..."):
+            st.session_state["cost_comparison"] = compare_geometries_cost_performance(
+                assumptions=assumptions,
+                n_events=int(n_evt_cmp),
+                seed=12345,
+                include_lead=bool(inc_lead_cmp),
+            )
+
+    comp = st.session_state.get("cost_comparison")
+    if comp is not None:
+        y_choice = st.selectbox(
+            "Métrica de rendimiento para el eje Y (Frontera de Pareto)",
+            options=["dnn_roc_auc", "logo_dnn_auc", "overall_efficiency", "mean_angular_resolution_deg"],
+            format_func=lambda k: {
+                "dnn_roc_auc": "DNN ROC-AUC (60k multigeometría)",
+                "logo_dnn_auc": "LOGO DNN ROC-AUC (generalización)",
+                "overall_efficiency": "Eficiencia global simulada",
+                "mean_angular_resolution_deg": "Resolución angular media [°] (menor es mejor)",
+            }[k],
+            key="cost_y_metric",
+        )
+        st.plotly_chart(make_cost_pareto_figure(comp, y_metric=y_choice), width="stretch")
+        disp_rows = [
+            {
+                "Geometría": SHAPE_LABELS.get(r["geometry"], r["geometry"]),
+                "Proceso": r["scint_process"],
+                "SiPMs": r["n_sipm"],
+                "Masa [kg]": r["scint_mass_kg"],
+                "Verificable [$]": r["verifiable_cost_usd"],
+                "RFQ [$]": r["configurable_rfq_cost_usd"],
+                "Total [$]": r["total_cost_usd"],
+                "$/canal": r["cost_per_channel_usd"],
+                "Ef. global": r["overall_efficiency"],
+                "Res. ang. [°]": r["mean_angular_resolution_deg"],
+                "DNN AUC": r["dnn_roc_auc"],
+                "LOGO AUC": r["logo_dnn_auc"],
+                "Pareto ML": "Sí" if r["pareto_ml"] else "No",
+                "Pareto Ang.": "Sí" if r["pareto_angular"] else "No",
+            }
+            for r in comp["rows"]
+        ]
+        df_cmp = pd.DataFrame(disp_rows)
+        st.dataframe(df_cmp, hide_index=True, width="stretch")
+        st.download_button(
+            "Descargar comparación CSV",
+            df_cmp.to_csv(index=False).encode("utf-8"),
+            "comparacion_costo_geometrias.csv",
+            "text/csv",
+            width="stretch",
+        )
+
+    with st.expander("Trazabilidad de fuentes de costo (Catálogo, Literatura y RFQ)", expanded=False):
+        st.dataframe(pd.DataFrame(COST_SOURCES_METADATA), hide_index=True, width="stretch")
+
+
 def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:
     active_cfg, n_events, seed, preset_key, run_clicked = _build_lab_sidebar(presets)
     if run_clicked:
@@ -1684,6 +1889,7 @@ def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:
         PANEL_HISTORY,
         PANEL_VOLCANO,
         PANEL_ML,
+        PANEL_COST,
         PANEL_SCAN,
         PANEL_SAVED,
         PANEL_EXPORT,
@@ -1710,6 +1916,8 @@ def _render_lab_mode(presets: dict[str, dict[str, Any]]) -> None:
         _render_volcano_planner()
     elif panel == PANEL_ML:
         _render_ml_eval_panel()
+    elif panel == PANEL_COST:
+        _render_cost_panel(active_cfg)
     elif panel == PANEL_SCAN:
         _render_scan_panel(active_cfg)
     elif panel == PANEL_SAVED:
