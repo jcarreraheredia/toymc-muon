@@ -177,9 +177,15 @@ def test_load_volcano_multi_formats(tmp_path: Path) -> None:
 
 def test_simulate_volcano_cotopaxi_ml_config() -> None:
     cfg = load_config(ROOT / "configs" / "volcano_cotopaxi_ml.yaml")
-    res = simulate(cfg, n_events=80, seed=42, show_progress=False)
+    res = simulate(cfg, n_events=300, seed=42, show_progress=False)
     s = res["summary"]
     assert s["geometry_kind"] == "triangular_bars"
     assert s["flux_model"] == "guan2015"
     assert s["volcano_model_type"] == "parametric_3d"
     assert s["lead_n_plates"] == 3
+    assert s["volcano_e_min_gev"] < 5000.0
+    assert s["n_absorbed_in_volcano"] > 0
+    assert s["n_cross_all_layers"] > 0
+    assert s["n_triggered"] > 0
+    assert s["mean_angular_resolution_deg"] is not None
+    assert s["mean_angular_resolution_deg"] < 20.0

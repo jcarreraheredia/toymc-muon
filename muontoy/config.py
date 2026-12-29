@@ -96,7 +96,7 @@ DEFAULTS: dict[str, Any] = {
         "target": "cotopaxi",
         "model_type": "scalar",
         "model_path": None,
-        "detector_position_m": [-3200.0, 0.0, 0.0],
+        "detector_position_m": [-2300.0, 0.0, 1050.0],
         "conduit_radius_m": 220.0,
         "conduit_density_g_cm3": 1.6,
         "basement_height_m": 600.0,

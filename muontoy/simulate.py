@@ -22,7 +22,7 @@ from .materials import get_material
 from .ml import MLMuonFilter
 from .shield import LeadPlate, LeadShield
 from .sipm import detect
-from .source import generate_muons
+from .source import generate_muons, telescope_frame_basis
 from .tracking import opening_angle_deg, reconstruct_track
 from .trigger import evaluate_trigger
 from .volcano import (
@@ -169,13 +169,16 @@ def simulate(
     rock_density = float(volcano_cfg.get("rock_density_g_cm3", 2.65))
     volcano_model_type = str(volcano_cfg.get("model_type", "scalar")).lower()
     stochastic_rock = bool(volcano_cfg.get("stochastic_rock_loss", True))
-    volcano_tilt_rad = float(np.radians(float(volcano_cfg.get("tilt_deg", 10.0))))
-    detector_pos_m = np.asarray(volcano_cfg.get("detector_position_m", [-3200.0, 0.0, 0.0]), dtype=float)
+    volcano_tilt_deg = float(volcano_cfg.get("tilt_deg", 12.0))
+    volcano_tilt_rad = float(np.radians(volcano_tilt_deg))
+    detector_pos_m = np.asarray(volcano_cfg.get("detector_position_m", [-2300.0, 0.0, 1050.0]), dtype=float)
     volcano_model_3d = None
+    tel_basis = None
     opacity_result = None
     if volcano_enabled:
         if volcano_model_type != "scalar":
             volcano_model_3d = load_volcano_model(volcano_cfg)
+            tel_basis = telescope_frame_basis(volcano_tilt_deg)
             ref_dir = np.array([np.cos(volcano_tilt_rad), 0.0, np.sin(volcano_tilt_rad)], dtype=float)
             ref_op = volcano_model_3d.ray_opacity(detector_pos_m, ref_dir)
             opacity_result = calculate_rock_opacity(
@@ -236,10 +239,20 @@ def simulate(
 
         if volcano_enabled:
             if volcano_model_3d is not None:
-                # Mapear la dirección del muón en el telescopio hacia la línea de visión al volcán
-                azim_rad = float(np.arctan2(ray_dir[1], max(abs(ray_dir[0]), 1e-6))) * (1.0 if ray_dir[0] >= 0 else -1.0)
-                elev_rad = float(np.clip(volcano_tilt_rad + np.arctan2(ray_dir[0], max(abs(ray_dir[2]), 1e-6)) * 0.25, 0.0, np.pi / 2.2))
-                los_dir = np.array([np.cos(elev_rad) * np.cos(azim_rad), np.cos(elev_rad) * np.sin(azim_rad), np.sin(elev_rad)], dtype=float)
+                if "los_dx" in muons:
+                    los_dir = np.array(
+                        [
+                            muons["los_dx"][event_id],
+                            muons["los_dy"][event_id],
+                            muons["los_dz"][event_id],
+                        ],
+                        dtype=float,
+                    )
+                elif tel_basis is not None:
+                    e_x, e_y, e_z = tel_basis
+                    los_dir = -(ray_dir[0] * e_x + ray_dir[1] * e_y + ray_dir[2] * e_z)
+                else:
+                    los_dir = np.array([np.cos(volcano_tilt_rad), 0.0, np.sin(volcano_tilt_rad)], dtype=float)
                 op = volcano_model_3d.ray_opacity(detector_pos_m, los_dir)
                 event_rock_path_m = op["path_length_m"]
                 event_rock_opacity_mwe = op["opacity_mwe"]

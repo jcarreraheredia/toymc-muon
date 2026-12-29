@@ -26,6 +26,19 @@ GUAN_P4 = 0.0407253
 GUAN_P5 = 0.817285
 
 
+def telescope_frame_basis(tilt_deg: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Base ortonormal `(e_x, e_y, e_z)` del telescopio inclinado hacia el volcán.
+
+    `e_z` apunta desde el detector hacia el volcán a una elevación `tilt_deg` sobre la
+    horizontal (acimut 0° = +X), `e_y` apunta hacia +Y y `e_x` completa la terna derecha.
+    """
+    t = float(np.radians(tilt_deg))
+    e_z = np.array([np.cos(t), 0.0, np.sin(t)], dtype=float)
+    e_y = np.array([0.0, 1.0, 0.0], dtype=float)
+    e_x = np.array([np.sin(t), 0.0, -np.cos(t)], dtype=float)
+    return e_x, e_y, e_z
+
+
 def modified_cos_theta_star(cos_theta: np.ndarray | float) -> np.ndarray:
     """Calcula cos(theta*) corregido por curvatura terrestre (Guan et al., 2015)."""
     ct = np.clip(np.asarray(cos_theta, dtype=float), 0.0, 1.0)
@@ -203,6 +216,12 @@ def generate_muons(
     center_y = 0.5 * (bounds["ymin"] + bounds["ymax"])
     z_top = bounds["zmax"] + float(source["distance_cm"])
 
+    los_dx: np.ndarray | None = None
+    los_dy: np.ndarray | None = None
+    los_dz: np.ndarray | None = None
+    volcano_cfg = config.get("volcano_mode", {})
+    volcano_enabled = bool(volcano_cfg.get("enabled", False))
+
     if kind == "cosmic":
         area_x, area_y = (float(value) for value in source["area_cm"])
         amin = float(source.get("azimuth_min_deg", 0.0))
@@ -224,6 +243,24 @@ def generate_muons(
             phi = rng.uniform(np.radians(amin), np.radians(amax), n_events)
             expected_rate_hz = float(integrated_flux_cm2_s * area_x * area_y)
             weights = np.full(n_events, expected_rate_hz / n_events, dtype=float)
+
+            # Vector línea de visión del detector hacia el cielo (coordenadas volcán)
+            los_dx = np.sin(theta) * np.cos(phi)
+            los_dy = np.sin(theta) * np.sin(phi)
+            los_dz = np.cos(theta)
+
+            if volcano_enabled:
+                # Rotar -u_los al marco local del telescopio inclinado hacia el volcán
+                e_x, e_y, e_z = telescope_frame_basis(float(volcano_cfg.get("tilt_deg", 12.0)))
+                dx = -(los_dx * e_x[0] + los_dy * e_x[1] + los_dz * e_x[2])
+                dy = -(los_dx * e_y[0] + los_dy * e_y[1] + los_dz * e_y[2])
+                dz = -(los_dx * e_z[0] + los_dy * e_z[1] + los_dz * e_z[2])
+                theta = np.arccos(np.clip(-dz, -1.0, 1.0))
+                phi = np.arctan2(dy, dx)
+            else:
+                dx = los_dx
+                dy = los_dy
+                dz = -los_dz
         else:
             energy_gev = sample_energy(source, n_events, rng)
             theta = sample_cos_power_theta(float(source["cos_power"]), n_events, rng)
@@ -235,9 +272,9 @@ def generate_muons(
             expected_rate_hz = flux_cm2_sr_s * solid_angle_integral * area_x * area_y
             weights = np.full(n_events, expected_rate_hz / n_events, dtype=float)
 
-        dx = np.sin(theta) * np.cos(phi)
-        dy = np.sin(theta) * np.sin(phi)
-        dz = -np.cos(theta)
+            dx = np.sin(theta) * np.cos(phi)
+            dy = np.sin(theta) * np.sin(phi)
+            dz = -np.cos(theta)
 
         x_cm = center_x + (rng.random(n_events) - 0.5) * area_x
         y_cm = center_y + (rng.random(n_events) - 0.5) * area_y
@@ -268,7 +305,7 @@ def generate_muons(
     else:
         raise ValueError(f"Tipo de fuente desconocido: {kind!r}")
 
-    return {
+    out: dict[str, Any] = {
         "x_cm": x_cm,
         "y_cm": y_cm,
         "z_cm": z_cm,
@@ -283,3 +320,8 @@ def generate_muons(
         "kind": kind,
         "flux_model": flux_model if kind == "cosmic" else "beam",
     }
+    if los_dx is not None and los_dy is not None and los_dz is not None:
+        out["los_dx"] = los_dx
+        out["los_dy"] = los_dy
+        out["los_dz"] = los_dz
+    return out

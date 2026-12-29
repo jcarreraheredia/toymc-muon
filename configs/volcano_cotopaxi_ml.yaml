@@ -10,16 +10,16 @@ run:
 source:
   kind: cosmic
   flux_model: guan2015
-  zenith_min_deg: 65.0
-  zenith_max_deg: 89.0
-  azimuth_min_deg: -35.0
-  azimuth_max_deg: 35.0
+  zenith_min_deg: 58.0
+  zenith_max_deg: 84.0
+  azimuth_min_deg: -25.0
+  azimuth_max_deg: 25.0
   energy_model: power_law
   e_min_gev: 150.0
-  e_max_gev: 6000.0
+  e_max_gev: 8000.0
   energy_alpha: 2.7
-  area_cm: [50.0, 50.0]
-  distance_cm: 20.0
+  area_cm: [36.0, 36.0]
+  distance_cm: 10.0
 
 detector:
   material: EJ200
@@ -114,8 +114,8 @@ volcano_mode:
   enabled: true
   target: cotopaxi
   model_type: parametric_3d
-  detector_position_m: [-4200.0, 0.0, 0.0]
-  tilt_deg: 12.0
+  detector_position_m: [-2300.0, 0.0, 1050.0]
+  tilt_deg: 18.0
   conduit_radius_m: 260.0
   conduit_density_g_cm3: 1.55
   basement_height_m: 600.0
