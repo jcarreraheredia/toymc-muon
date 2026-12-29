@@ -25,7 +25,12 @@ from .sipm import detect
 from .source import generate_muons
 from .tracking import opening_angle_deg, reconstruct_track
 from .trigger import evaluate_trigger
-from .volcano import TimeOfFlightFilter, calculate_rock_opacity
+from .volcano import (
+    TimeOfFlightFilter,
+    calculate_rock_opacity,
+    load_volcano_model,
+    propagate_muon_through_rock,
+)
 
 
 @dataclass
@@ -163,7 +168,22 @@ def simulate(
     rock_path_m = float(volcano_cfg.get("rock_path_m", 800.0))
     rock_density = float(volcano_cfg.get("rock_density_g_cm3", 2.65))
     volcano_model_type = str(volcano_cfg.get("model_type", "scalar")).lower()
-    opacity_result = calculate_rock_opacity(rock_path_m, density_g_cm3=rock_density) if volcano_enabled else None
+    stochastic_rock = bool(volcano_cfg.get("stochastic_rock_loss", True))
+    volcano_tilt_rad = float(np.radians(float(volcano_cfg.get("tilt_deg", 10.0))))
+    detector_pos_m = np.asarray(volcano_cfg.get("detector_position_m", [-3200.0, 0.0, 0.0]), dtype=float)
+    volcano_model_3d = None
+    opacity_result = None
+    if volcano_enabled:
+        if volcano_model_type != "scalar":
+            volcano_model_3d = load_volcano_model(volcano_cfg)
+            ref_dir = np.array([np.cos(volcano_tilt_rad), 0.0, np.sin(volcano_tilt_rad)], dtype=float)
+            ref_op = volcano_model_3d.ray_opacity(detector_pos_m, ref_dir)
+            opacity_result = calculate_rock_opacity(
+                max(ref_op["path_length_m"], 0.0),
+                density_g_cm3=ref_op["mean_density_g_cm3"] if ref_op["mean_density_g_cm3"] > 0 else rock_density,
+            )
+        else:
+            opacity_result = calculate_rock_opacity(rock_path_m, density_g_cm3=rock_density)
 
     all_z = [float(b.center[2]) for b in boxes]
     detector_depth_cm = float(max(all_z) - min(all_z)) if all_z else 60.0
@@ -214,11 +234,31 @@ def simulate(
         event_rock_path_m = rock_path_m if volcano_enabled else 0.0
         event_rock_opacity_mwe = opacity_result.opacity_mwe if opacity_result else 0.0
 
-        if volcano_enabled and opacity_result is not None:
-            if float(muons["energy_gev"][event_id]) < opacity_result.min_energy_gev:
-                absorbed_in_volcano = True
-                n_absorbed_in_volcano += 1
-                remaining_mev = 0.0
+        if volcano_enabled:
+            if volcano_model_3d is not None:
+                # Mapear la dirección del muón en el telescopio hacia la línea de visión al volcán
+                azim_rad = float(np.arctan2(ray_dir[1], max(abs(ray_dir[0]), 1e-6))) * (1.0 if ray_dir[0] >= 0 else -1.0)
+                elev_rad = float(np.clip(volcano_tilt_rad + np.arctan2(ray_dir[0], max(abs(ray_dir[2]), 1e-6)) * 0.25, 0.0, np.pi / 2.2))
+                los_dir = np.array([np.cos(elev_rad) * np.cos(azim_rad), np.cos(elev_rad) * np.sin(azim_rad), np.sin(elev_rad)], dtype=float)
+                op = volcano_model_3d.ray_opacity(detector_pos_m, los_dir)
+                event_rock_path_m = op["path_length_m"]
+                event_rock_opacity_mwe = op["opacity_mwe"]
+                e_out_gev, absorbed_in_volcano, _sigma_rock = propagate_muon_through_rock(
+                    float(muons["energy_gev"][event_id]),
+                    op["opacity_g_cm2"],
+                    rng,
+                    stochastic=stochastic_rock,
+                )
+                if absorbed_in_volcano:
+                    n_absorbed_in_volcano += 1
+                    remaining_mev = 0.0
+                else:
+                    remaining_mev = e_out_gev * 1000.0
+            elif opacity_result is not None:
+                if float(muons["energy_gev"][event_id]) < opacity_result.min_energy_gev:
+                    absorbed_in_volcano = True
+                    n_absorbed_in_volcano += 1
+                    remaining_mev = 0.0
 
         layer_paths = np.zeros(n_layers, dtype=float)
         layer_nfired = np.zeros(n_layers, dtype=int)

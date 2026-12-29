@@ -1,18 +1,13 @@
-"""Generación de muones: flujo cósmico o haz monoenergético.
+"""Generación de muones: flujo cósmico (cos^n o Guan-2015 continuo) o haz.
 
-El caso base es un muón cósmico que llega desde arriba. Usamos una
-distribución angular aproximada
-
-    I(theta) ∝ cos^n(theta),     n configurable (2 por defecto),
-
-y un espectro de energía en ley de potencias. Para el modo haz podemos
-fijar energía y dirección.
-
-Nota sobre el muestreo de cos^n(theta):
-    f(theta) ∝ cos^n(theta) sin(theta),   0 <= theta < pi/2.
-    F(theta) = 1 - cos^(n+1)(theta).
-    Si u es uniforme en [0,1], entonces cos(theta) = u^(1/(n+1)).
-Esa última línea es la que usa `sample_cos_power_theta`.
+Modos disponibles para `source.kind = "cosmic"`:
+1. `flux_model = "cos_power"` (clásico):
+       I(theta) ∝ cos^n(theta),   E ~ power_law(e_min, e_max, alpha)
+   con muestreo por CDF inversa independiente en theta y E.
+2. `flux_model = "guan2015"` (continuo acoplado E–theta):
+   Parametrización de Gaisser modificada por Guan et al. (2015, arXiv:1509.06176),
+   válida para ángulos casi horizontales (curvatura terrestre vía cos(theta*))
+   y bajas energías (decaimiento de muones en vuelo).
 """
 
 from __future__ import annotations
@@ -22,6 +17,118 @@ from typing import Any
 import numpy as np
 
 from .geometry import detector_bounds
+
+# Parámetros de Guan et al. (2015), arXiv:1509.06176
+GUAN_P1 = 0.102573
+GUAN_P2 = -0.068287
+GUAN_P3 = 0.958633
+GUAN_P4 = 0.0407253
+GUAN_P5 = 0.817285
+
+
+def modified_cos_theta_star(cos_theta: np.ndarray | float) -> np.ndarray:
+    """Calcula cos(theta*) corregido por curvatura terrestre (Guan et al., 2015)."""
+    ct = np.clip(np.asarray(cos_theta, dtype=float), 0.0, 1.0)
+    num = (
+        ct * ct
+        + GUAN_P1**2
+        + GUAN_P2 * np.power(ct, GUAN_P3)
+        + GUAN_P4 * np.power(ct, GUAN_P5)
+    )
+    den = 1.0 + GUAN_P1**2 + GUAN_P2 + GUAN_P4
+    return np.sqrt(np.clip(num / den, 1e-8, 1.0))
+
+
+def guan2015_differential_flux(
+    energy_gev: np.ndarray | float,
+    cos_theta: np.ndarray | float,
+) -> np.ndarray:
+    """Flujo diferencial dI/(dE dOmega) en cm^-2 s^-1 sr^-1 GeV^-1 (Guan et al., 2015)."""
+    e = np.asarray(energy_gev, dtype=float)
+    ct_star = modified_cos_theta_star(cos_theta)
+
+    # Término de pérdida atmosférica / decaimiento de muones a baja energía
+    e_safe = np.maximum(e, 1e-3)
+    e_mod = e_safe * (1.0 + 3.64 / (e_safe * np.power(ct_star, 1.29)))
+
+    term_pi = 1.0 / (1.0 + (1.1 * e_safe * ct_star) / 115.0)
+    term_k = 0.054 / (1.0 + (1.1 * e_safe * ct_star) / 850.0)
+    flux = 0.14 * np.power(e_mod, -2.7) * (term_pi + term_k)
+    return np.where(e > 0.0, np.maximum(flux, 0.0), 0.0)
+
+
+def sample_guan2015_muons(
+    n_events: int,
+    e_min_gev: float,
+    e_max_gev: float,
+    theta_min_deg: float,
+    theta_max_deg: float,
+    rng: np.random.Generator,
+    azimuth_min_deg: float = 0.0,
+    azimuth_max_deg: float = 360.0,
+    n_e_bins: int = 250,
+    n_ct_bins: int = 120,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Muestrea pares acoplados (E_GeV, theta_rad) mediante CDF 2D vectorizada.
+
+    Integra en d(log E) y d(cos theta) usando:
+        dI * dE * dOmega = dI * E * ln(10) * d(log10 E) * d(cos theta) * dphi.
+
+    Devuelve:
+        energy_gev: array (n_events,)
+        theta_rad: array (n_events,)
+        integrated_flux_cm2_s: flujo integral en cm^-2 s^-1 en el rango (E, theta, phi).
+    """
+    if n_events <= 0:
+        raise ValueError("n_events debe ser positivo.")
+    if e_min_gev <= 0 or e_max_gev <= e_min_gev:
+        raise ValueError("Se requiere 0 < e_min_gev < e_max_gev.")
+
+    th_min = np.radians(np.clip(theta_min_deg, 0.0, 89.99))
+    th_max = np.radians(np.clip(theta_max_deg, 0.0, 90.0))
+    if th_max <= th_min:
+        raise ValueError("Se requiere theta_min_deg < theta_max_deg.")
+
+    ct_low = float(np.cos(th_max))
+    ct_high = float(np.cos(th_min))
+    log_e_low = float(np.log10(e_min_gev))
+    log_e_high = float(np.log10(e_max_gev))
+
+    log_e_edges = np.linspace(log_e_low, log_e_high, n_e_bins + 1)
+    ct_edges = np.linspace(ct_low, ct_high, n_ct_bins + 1)
+    d_log_e = float(log_e_edges[1] - log_e_edges[0])
+    d_ct = float(ct_edges[1] - ct_edges[0])
+
+    log_e_centers = 0.5 * (log_e_edges[:-1] + log_e_edges[1:])
+    ct_centers = 0.5 * (ct_edges[:-1] + ct_edges[1:])
+    e_grid, ct_grid = np.meshgrid(np.power(10.0, log_e_centers), ct_centers, indexing="ij")
+
+    d_phi = float(np.radians(max(azimuth_max_deg - azimuth_min_deg, 0.0)))
+    # Jacobiano E * ln(10) para integrar sobre log10(E)
+    cell_flux = guan2015_differential_flux(e_grid, ct_grid) * e_grid * np.log(10.0) * d_log_e * d_ct
+    total_flux_per_rad = float(np.sum(cell_flux))
+    integrated_flux_cm2_s = total_flux_per_rad * d_phi
+
+    flat_prob = cell_flux.ravel()
+    total = float(np.sum(flat_prob))
+    if total <= 0.0:
+        raise RuntimeError("La integral del flujo Guan-2015 es cero en el rango indicado.")
+    cdf = np.cumsum(flat_prob / total)
+    cdf[-1] = 1.0
+
+    u = rng.random(n_events)
+    idx = np.searchsorted(cdf, u, side="right")
+    idx = np.clip(idx, 0, n_e_bins * n_ct_bins - 1)
+    ie = idx // n_ct_bins
+    ict = idx % n_ct_bins
+
+    # Jitter uniforme continuo dentro de cada celda (sin artefactos discretos)
+    log_e_samples = log_e_edges[ie] + rng.random(n_events) * d_log_e
+    ct_samples = ct_edges[ict] + rng.random(n_events) * d_ct
+    energy_gev = np.power(10.0, log_e_samples)
+    theta_rad = np.arccos(np.clip(ct_samples, 0.0, 1.0))
+
+    return energy_gev, theta_rad, float(integrated_flux_cm2_s)
 
 
 def sample_cos_power_theta(
@@ -89,18 +196,44 @@ def generate_muons(
 
     source = config["source"]
     kind = str(source["kind"]).lower()
+    flux_model = str(source.get("flux_model", "cos_power")).lower()
     bounds = detector_bounds(boxes)
 
     center_x = 0.5 * (bounds["xmin"] + bounds["xmax"])
     center_y = 0.5 * (bounds["ymin"] + bounds["ymax"])
     z_top = bounds["zmax"] + float(source["distance_cm"])
 
-    energy_gev = sample_energy(source, n_events, rng)
-
     if kind == "cosmic":
         area_x, area_y = (float(value) for value in source["area_cm"])
-        theta = sample_cos_power_theta(float(source["cos_power"]), n_events, rng)
-        phi = rng.uniform(0.0, 2.0 * np.pi, n_events)
+        amin = float(source.get("azimuth_min_deg", 0.0))
+        amax = float(source.get("azimuth_max_deg", 360.0))
+
+        if flux_model == "guan2015":
+            zmin = float(source.get("zenith_min_deg", 0.0))
+            zmax = float(source.get("zenith_max_deg", 89.5))
+            energy_gev, theta, integrated_flux_cm2_s = sample_guan2015_muons(
+                n_events=n_events,
+                e_min_gev=float(source["e_min_gev"]),
+                e_max_gev=float(source["e_max_gev"]),
+                theta_min_deg=zmin,
+                theta_max_deg=zmax,
+                rng=rng,
+                azimuth_min_deg=amin,
+                azimuth_max_deg=amax,
+            )
+            phi = rng.uniform(np.radians(amin), np.radians(amax), n_events)
+            expected_rate_hz = float(integrated_flux_cm2_s * area_x * area_y)
+            weights = np.full(n_events, expected_rate_hz / n_events, dtype=float)
+        else:
+            energy_gev = sample_energy(source, n_events, rng)
+            theta = sample_cos_power_theta(float(source["cos_power"]), n_events, rng)
+            phi = rng.uniform(0.0, 2.0 * np.pi, n_events)
+
+            # Flujo vertical en m^-2 sr^-1 s^-1 -> cm^-2 sr^-1 s^-1.
+            flux_cm2_sr_s = float(source["flux_vertical"]) * 1e-4
+            solid_angle_integral = 2.0 * np.pi / (float(source["cos_power"]) + 1.0)
+            expected_rate_hz = flux_cm2_sr_s * solid_angle_integral * area_x * area_y
+            weights = np.full(n_events, expected_rate_hz / n_events, dtype=float)
 
         dx = np.sin(theta) * np.cos(phi)
         dy = np.sin(theta) * np.sin(phi)
@@ -110,13 +243,8 @@ def generate_muons(
         y_cm = center_y + (rng.random(n_events) - 0.5) * area_y
         z_cm = np.full(n_events, z_top, dtype=float)
 
-        # Flujo vertical en m^-2 sr^-1 s^-1 -> cm^-2 sr^-1 s^-1.
-        flux_cm2_sr_s = float(source["flux_vertical"]) * 1e-4
-        solid_angle_integral = 2.0 * np.pi / (float(source["cos_power"]) + 1.0)
-        expected_rate_hz = flux_cm2_sr_s * solid_angle_integral * area_x * area_y
-        weights = np.full(n_events, expected_rate_hz / n_events, dtype=float)
-
     elif kind == "beam":
+        energy_gev = sample_energy(source, n_events, rng)
         direction = np.asarray(source["beam_direction"], dtype=float)
         direction = direction / np.linalg.norm(direction)
         sigma_xy = float(source["beam_sigma_xy_cm"])
@@ -134,10 +262,10 @@ def generate_muons(
         dz = np.full(n_events, direction[2], dtype=float)
         theta = np.arccos(np.clip(-dz, -1.0, 1.0))
         phi = np.arctan2(dy, dx)
-        expected_rate_hz = None  # en modo haz el peso no representa una tasa física
+        expected_rate_hz = None
         weights = np.ones(n_events, dtype=float)
 
-    else:  # ya lo valida config.py
+    else:
         raise ValueError(f"Tipo de fuente desconocido: {kind!r}")
 
     return {
@@ -153,4 +281,5 @@ def generate_muons(
         "weight": weights,
         "expected_rate_hz": expected_rate_hz,
         "kind": kind,
+        "flux_model": flux_model if kind == "cosmic" else "beam",
     }

@@ -280,3 +280,67 @@ class GravimetryCoupling:
         r = np.sqrt(offset_m**2 + depth_m**2)
         delta_g_si = G_GRAVITATIONAL_SI * delta_m_kg * depth_m / (r**3)
         return float(delta_g_si * 1e5)
+
+
+def propagate_muon_through_rock(
+    energy_gev: float,
+    opacity_g_cm2: float,
+    rng: np.random.Generator,
+    stochastic: bool = True,
+    a_gev: float = A_IONIZATION_GEV_PER_G_CM2,
+    b_cm2_g: float = B_RADIATIVE_CM2_PER_G,
+) -> tuple[float, bool, float]:
+    """Propaga un muón de energía `energy_gev` a través de una opacidad `X` [g/cm²].
+
+    Usa la solución analítica de Groom et al. (2001):
+        E_out = (E_in + a/b) * exp(-b * X) - a/b
+    con fluctuación estocástica opcional en la pérdida radiativa (para E > 100 GeV)
+    y ángulo cuadrático medio de dispersión múltiple (MCS) al emerger de la roca.
+
+    Devuelve:
+        (energy_out_gev, absorbed, sigma_rock_rad)
+    """
+    if opacity_g_cm2 <= 0.0:
+        return float(energy_gev), False, 0.0
+    if energy_gev <= 0.0:
+        return 0.0, True, 0.0
+
+    bx = b_cm2_g * opacity_g_cm2
+    if bx > 25.0:
+        return 0.0, True, 0.0
+
+    ratio = a_gev / b_cm2_g
+    e_det = (energy_gev + ratio) * float(np.exp(-bx)) - ratio
+    if e_det <= 0.0:
+        return 0.0, True, 0.0
+
+    loss_mean = energy_gev - e_det
+    if stochastic and energy_gev > 100.0 and loss_mean > 0.0:
+        # Aproximación de straggling radiativo (~15% relativo en pérdidas altas)
+        loss_rad_frac = float(np.clip((energy_gev * b_cm2_g) / (a_gev + energy_gev * b_cm2_g), 0.0, 0.9))
+        sigma_loss = 0.15 * loss_rad_frac * loss_mean
+        loss_eff = float(max(loss_mean + rng.normal(0.0, sigma_loss), 0.0))
+        e_out = energy_gev - loss_eff
+    else:
+        e_out = e_det
+
+    if e_out <= 0.05:
+        return 0.0, True, 0.0
+
+    # Longitud de radiación de roca estándar ~ 26.5 g/cm²
+    x0_rock_g_cm2 = 26.5
+    x_over_x0 = max(opacity_g_cm2 / x0_rock_g_cm2, 1e-3)
+    p_mev = max(0.5 * (energy_gev + e_out) * 1000.0, 100.0)
+    sigma_rock_rad = float((13.6 / p_mev) * np.sqrt(x_over_x0) * (1.0 + 0.038 * np.log(x_over_x0)))
+    return float(e_out), False, sigma_rock_rad
+
+
+from .volcano_model import (  # noqa: E402, F401
+    SUPPORTED_VOLCANO_FORMATS,
+    DEMVolcanoModel,
+    MeshVolcanoModel,
+    ParametricVolcano3D,
+    VolcanoModel,
+    VoxelVolcanoModel,
+    load_volcano_model,
+)

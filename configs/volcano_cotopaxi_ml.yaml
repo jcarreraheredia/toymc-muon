@@ -1,0 +1,135 @@
+# Configuración de referencia volcánica (Cotopaxi) para generación de dataset y ML
+# Combina barras triangulares intercaladas (estilo MURAVES), 3 placas de Pb,
+# flujo continuo Guan-2015, volcán 3D heterogéneo y fondo ambiental de Cotopaxi.
+
+run:
+  seed: 42
+  n_events: 2000
+  output_dir: results/volcano_cotopaxi_ml
+
+source:
+  kind: cosmic
+  flux_model: guan2015
+  zenith_min_deg: 65.0
+  zenith_max_deg: 89.0
+  azimuth_min_deg: -35.0
+  azimuth_max_deg: 35.0
+  energy_model: power_law
+  e_min_gev: 150.0
+  e_max_gev: 6000.0
+  energy_alpha: 2.7
+  area_cm: [50.0, 50.0]
+  distance_cm: 20.0
+
+detector:
+  material: EJ200
+  layers:
+    - name: T1_X
+      kind: triangular_bars
+      axis: x
+      z_cm: 45.0
+      count: 11
+      width_cm: 4.0
+      thickness_cm: 2.0
+      length_cm: 40.0
+      pitch_cm: 2.0
+      alternating: true
+      sipm_ends: both
+    - name: T2_Y
+      kind: triangular_bars
+      axis: y
+      z_cm: 30.0
+      count: 11
+      width_cm: 4.0
+      thickness_cm: 2.0
+      length_cm: 40.0
+      pitch_cm: 2.0
+      alternating: true
+      sipm_ends: both
+    - name: T3_X
+      kind: triangular_bars
+      axis: x
+      z_cm: 15.0
+      count: 11
+      width_cm: 4.0
+      thickness_cm: 2.0
+      length_cm: 40.0
+      pitch_cm: 2.0
+      alternating: true
+      sipm_ends: both
+    - name: T4_Y
+      kind: triangular_bars
+      axis: y
+      z_cm: 0.0
+      count: 11
+      width_cm: 4.0
+      thickness_cm: 2.0
+      length_cm: 40.0
+      pitch_cm: 2.0
+      alternating: true
+      sipm_ends: both
+
+light:
+  coupling_efficiency: 0.12
+
+sipm:
+  model: MicroFC-60035
+  noise_enabled: true
+  temperature_c: 0.0
+  pde: 0.35
+  gain: 3000000.0
+  microcells: 18980
+  dcr_hz: 1200000.0
+  crosstalk: 0.12
+  afterpulsing: 0.02
+  integration_window_ns: 100.0
+  sigma_time_ns: 0.10
+  simulate_unhit_noise: true
+
+energy_loss:
+  model: landau
+  straggling_fraction: 0.10
+
+trigger:
+  min_layers: 3
+  threshold_pe: 10.0
+  window_ns: 20.0
+
+environmental_background:
+  enabled: true
+  environment: cotopaxi
+  interaction_prob_per_cm: 0.06
+
+lead_shield:
+  enabled: true
+  plates:
+    - z_cm: 37.5
+      thickness_cm: 2.0
+    - z_cm: 22.5
+      thickness_cm: 2.0
+    - z_cm: 7.5
+      thickness_cm: 2.0
+
+volcano_mode:
+  enabled: true
+  target: cotopaxi
+  model_type: parametric_3d
+  detector_position_m: [-4200.0, 0.0, 0.0]
+  tilt_deg: 12.0
+  conduit_radius_m: 260.0
+  conduit_density_g_cm3: 1.55
+  basement_height_m: 600.0
+  basement_density_g_cm3: 2.85
+  edifice_density_g_cm3: 2.50
+  stochastic_rock_loss: true
+  tof_filter: true
+  fast_output_ps: 300.0
+  panel_area_m2: 1.0
+  n_panels: 1
+  exposure_months: 6.0
+
+ml_filter:
+  enabled: true
+  threshold: 0.50
+  model_type: deep_learning
+  device: auto
