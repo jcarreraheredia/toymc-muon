@@ -9,6 +9,7 @@ venv/
 *.zip
 test.html
 
-# Simulation outputs can be large; preserve the directory structure only.
+# Simulation outputs and heavy ML datasets can be large.
 results/*
 !results/.gitkeep
+datasets/

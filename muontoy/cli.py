@@ -242,12 +242,63 @@ def build_parser() -> argparse.ArgumentParser:
         help="Carpeta de salida para el reporte y gráfica.",
     )
 
+    dataset_parser = subparsers.add_parser(
+        "dataset", help="Generar dataset multiclase etiquetado (16 features) para ML volcánico."
+    )
+    dataset_parser.add_argument(
+        "--config",
+        default="configs/volcano_cotopaxi_ml.yaml",
+        help="Archivo YAML de configuración volcánica.",
+    )
+    dataset_parser.add_argument(
+        "--events",
+        type=int,
+        default=45000,
+        help="Total de eventos etiquetados (70%% train / 15%% val / 15%% test).",
+    )
+    dataset_parser.add_argument(
+        "--signal-fraction",
+        type=float,
+        default=0.45,
+        help="Fracción de eventos de señal volcánica (por defecto 0.45).",
+    )
+    dataset_parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Semilla maestra reproducible.",
+    )
+    dataset_parser.add_argument(
+        "--out",
+        default="datasets/volcano_ml_45k",
+        help="Carpeta de salida para dataset.npz, metadata.json y sample_preview.csv.",
+    )
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "dataset":
+        from .dataset import generate_ml_dataset
+
+        config = load_config(Path(args.config))
+        out_dir = Path(args.out)
+        print(f"\nGenerando dataset ML volcánico ({args.events} eventos) en {out_dir}...")
+        bundle = generate_ml_dataset(
+            config,
+            n_events=args.events,
+            signal_fraction=args.signal_fraction,
+            seed=args.seed,
+            output_dir=out_dir,
+            show_progress=True,
+        )
+        meta = bundle["metadata"]
+        print(f"Listo: train={meta['n_train']}, val={meta['n_val']}, test={meta['n_test']}")
+        print(f"Subtipos: {meta['subtype_counts']}")
+        return 0
 
     if args.command == "scan":
         config = load_config(Path(args.config))
