@@ -297,11 +297,12 @@ def _apply_geometry_to_config(
         cfg.setdefault("lead_shield", {})["z_cm"] = float(0.5 * (new_layers[1]["z_cm"] + new_layers[2]["z_cm"]))
 
 
-def _sync_sidebar_from_config(preset_key: str, cfg: dict[str, Any]) -> None:
+def _sync_sidebar_from_config(preset_key: str, cfg: dict[str, Any], include_preset: bool = True) -> None:
     """Sincroniza los valores de widgets de la barra lateral desde un preset o corrida histórica."""
     first = cfg["detector"]["layers"][0]
     kind = str(first.get("kind", "bars")).lower()
-    st.session_state["sb_preset"] = preset_key
+    if include_preset:
+        st.session_state["sb_preset"] = preset_key
     st.session_state["sb_n_events"] = int(np.clip(cfg["run"].get("n_events", 400), 100, 10000))
     st.session_state["sb_layer_gap"] = float(np.clip(_default_layer_gap(cfg), 5.0, 40.0))
     loss = str(cfg.get("energy_loss", {}).get("model", "landau")).lower()
@@ -406,6 +407,9 @@ def _init_session_state(presets: dict[str, dict[str, Any]]) -> None:
         st.session_state["active_panel"] = PANEL_CLEAN
     if "viewer_mode" not in st.session_state:
         st.session_state["viewer_mode"] = VIEW_MULTI
+    pending = st.session_state.pop("_pending_sidebar_sync", None)
+    if pending is not None:
+        _sync_sidebar_from_config(pending["preset_key"], pending["config"], include_preset=True)
     if "sb_preset" not in st.session_state:
         _sync_sidebar_from_config("laboratorio", presets["laboratorio"]["config"])
     if "run_history" not in st.session_state:
@@ -653,7 +657,7 @@ def _build_lab_sidebar(presets: dict[str, dict[str, Any]]) -> tuple[dict[str, An
         format_func=lambda k: presets[k]["label"],
     )
     if preset_key != prev_preset:
-        _sync_sidebar_from_config(preset_key, presets[preset_key]["config"])
+        _sync_sidebar_from_config(preset_key, presets[preset_key]["config"], include_preset=False)
         st.rerun()
 
     st.sidebar.caption(presets[preset_key]["description"])
@@ -1018,7 +1022,10 @@ def _render_history_panel() -> None:
         st.session_state["last_result"] = chosen["result"]
         st.session_state["active_run_id"] = chosen["run_id"]
         st.session_state["highlighted_event_id"] = None
-        _sync_sidebar_from_config(chosen["preset_key"], chosen["config"])
+        st.session_state["_pending_sidebar_sync"] = {
+            "preset_key": chosen["preset_key"],
+            "config": copy.deepcopy(chosen["config"]),
+        }
         st.rerun()
 
     is_ref = bool(chosen.get("is_reference"))
