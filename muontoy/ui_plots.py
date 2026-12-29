@@ -1827,3 +1827,261 @@ def make_ml_score_distribution_figure(report: dict[str, Any]) -> go.Figure:
     layout["barmode"] = "overlay"
     fig.update_layout(**layout)
     return fig
+
+
+def make_ml_architecture_animation_figure(
+    report: dict[str, Any],
+    sample_kind: str = "signal",
+) -> go.Figure:
+    """Animación interactiva (6 pasos) de un evento real propagándose por MuonResidualDNN."""
+    feat_names = list(report.get("feature_names", []))
+    if len(feat_names) < 16:
+        feat_names = [f"f{i}" for i in range(16)]
+    spec = report.get("architecture_spec", {})
+    thr = float(spec.get("threshold", report.get("models", {}).get("residual_dnn", {}).get("threshold", 0.5)))
+    trace_data = report.get("sample_traces", {}).get(sample_kind, {})
+
+    raw = [float(v) for v in trace_data.get("raw_features", [0.0] * 16)][:16]
+    zsc = [float(v) for v in trace_data.get("zscore_features", [0.0] * 16)][:16]
+    proj = [float(v) for v in trace_data.get("proj_activations", [0.0] * 12)][:12]
+    res1 = [float(v) for v in trace_data.get("res1_activations", [0.0] * 12)][:12]
+    res2 = [float(v) for v in trace_data.get("res2_activations", [0.0] * 12)][:12]
+    logit = float(trace_data.get("logit", 0.0))
+    temp = float(trace_data.get("temperature", spec.get("temperature", 1.0)))
+    prob = float(trace_data.get("prob", 0.5))
+    sub_name = str(trace_data.get("subtype_name", sample_kind))
+    geo_name = str(trace_data.get("geometry_name", ""))
+    d1_norm = float(trace_data.get("res1_delta_norm", 0.0))
+    d2_norm = float(trace_data.get("res2_delta_norm", 0.0))
+
+    # Posiciones de los 6 grupos de nodos
+    xs_cols = [0.0, 1.5, 3.1, 4.7, 6.3, 7.8]
+    y_in = np.linspace(1.0, 0.0, 16)
+    y_z = np.linspace(1.0, 0.0, 16)
+    y_h = np.linspace(0.95, 0.05, 12)
+    y_out = np.array([0.5])
+
+    cols_y = [y_in, y_z, y_h, y_h, y_h, y_out]
+    cols_vals = [raw, zsc, proj, res1, res2, [prob]]
+
+    def _norm_vals(vals: list[float], is_prob: bool = False) -> list[float]:
+        arr = np.asarray(vals, dtype=float)
+        if is_prob:
+            return [float(np.clip(v, 0.0, 1.0)) for v in arr]
+        m = float(np.max(np.abs(arr))) if len(arr) else 1.0
+        if m < 1e-6:
+            return [0.0 for _ in arr]
+        return [float(np.clip(0.5 + 0.5 * (v / m), 0.0, 1.0)) for v in arr]
+
+    def _node_colors(norm_v: list[float], active: bool, is_output: bool = False) -> list[str]:
+        if not active:
+            return ["#CBD5E1" for _ in norm_v]
+        if is_output:
+            return [ACCENT_GREEN if prob >= thr else ACCENT_RED]
+        colors = []
+        for u in norm_v:
+            # Interpolación suave gris azulado -> azul oscuro / morado
+            r = int(219 + (29 - 219) * u)
+            g = int(234 + (78 - 234) * u)
+            b = int(254 + (216 - 254) * u)
+            colors.append(f"rgb({r},{g},{b})")
+        return colors
+
+    # Aristas base entre columnas (subconjunto claro para rendimiento y legibilidad)
+    edge_segments: list[tuple[list[float], list[float]]] = []
+    for c_idx in range(5):
+        ya = cols_y[c_idx]
+        yb = cols_y[c_idx + 1]
+        ex: list[float] = []
+        ey: list[float] = []
+        stride_a = 1 if len(ya) <= 12 else 2
+        stride_b = 1 if len(yb) <= 12 else 2
+        for ia in range(0, len(ya), stride_a):
+            for ib in range(0, len(yb), stride_b):
+                ex.extend([xs_cols[c_idx], xs_cols[c_idx + 1], None])
+                ey.extend([float(ya[ia]), float(yb[ib]), None])
+        edge_segments.append((ex, ey))
+
+    # Conexiones residuales skip (curvas por arriba)
+    t_arc = np.linspace(0.0, 1.0, 24)
+    skip1_x = (xs_cols[2] + (xs_cols[3] - xs_cols[2]) * t_arc).tolist()
+    skip1_y = (0.97 + 0.16 * np.sin(np.pi * t_arc)).tolist()
+    skip2_x = (xs_cols[3] + (xs_cols[4] - xs_cols[3]) * t_arc).tolist()
+    skip2_y = (0.97 + 0.16 * np.sin(np.pi * t_arc)).tolist()
+
+    stage_titles = [
+        f"Paso 1/6 — 16 observables físicos ({sub_name})",
+        "Paso 2/6 — Normalización Z-score: (x − μ) / σ (fit solo en train)",
+        "Paso 3/6 — Proyección Linear(16→64) + BatchNorm + SiLU (12/64 neuronas)",
+        f"Paso 4/6 — Bloque Residual 1 (+ conexión skip, ||Δh1|| = {d1_norm:.2f})",
+        f"Paso 5/6 — Bloque Residual 2 (+ conexión skip, ||Δh2|| = {d2_norm:.2f})",
+        f"Paso 6/6 — Logit z={logit:.2f} → P(μ)=σ(z/{temp:.2f})={prob:.3f} → {'SEÑAL' if prob >= thr else 'FONDO'}",
+    ]
+
+    # Hovertexts por columna
+    col_hovers: list[list[str]] = [
+        [f"<b>{feat_names[i]}</b><br>Valor crudo: {raw[i]:.3f}" for i in range(16)],
+        [f"<b>Z({feat_names[i]})</b><br>(x − μ)/σ = {zsc[i]:+.3f}" for i in range(16)],
+        [f"<b>Proyección h₀[{i}]</b><br>Activación SiLU: {proj[i]:+.3f}" for i in range(len(proj))],
+        [f"<b>Bloque Res. 1 h₁[{i}]</b><br>SiLU(h₀ + F₁(h₀)): {res1[i]:+.3f}" for i in range(len(res1))],
+        [f"<b>Bloque Res. 2 h₂[{i}]</b><br>SiLU(h₁ + F₂(h₁)): {res2[i]:+.3f}" for i in range(len(res2))],
+        [f"<b>Salida calibrada</b><br>Logit z: {logit:+.3f}<br>T_cal: {temp:.3f}<br>P(muón): {prob:.4f}<br>Umbral: {thr:.2f}"],
+    ]
+
+    def _build_traces_for_step(step: int) -> list[Any]:
+        traces: list[Any] = []
+        # Aristas entre columnas
+        for c_idx, (ex, ey) in enumerate(edge_segments):
+            edge_active = c_idx < step
+            traces.append(
+                go.Scatter(
+                    x=ex,
+                    y=ey,
+                    mode="lines",
+                    line=dict(color="#60A5FA" if edge_active else "#E2E8F0", width=1.2 if edge_active else 0.7),
+                    hoverinfo="skip",
+                    showlegend=False,
+                )
+            )
+        # Skip connections
+        traces.append(
+            go.Scatter(
+                x=skip1_x, y=skip1_y, mode="lines",
+                line=dict(color="#9333EA" if step >= 3 else "#E2E8F0", width=2.4, dash="dash"),
+                hoverinfo="text", text="Conexión Skip (+h₀) → evita desvanecimiento de gradiente",
+                showlegend=(step == 5), name="Conexión residual (skip)",
+            )
+        )
+        traces.append(
+            go.Scatter(
+                x=skip2_x, y=skip2_y, mode="lines",
+                line=dict(color="#9333EA" if step >= 4 else "#E2E8F0", width=2.4, dash="dash"),
+                hoverinfo="text", text="Conexión Skip (+h₁)",
+                showlegend=False,
+            )
+        )
+        # Nodos de cada columna
+        for c_idx in range(6):
+            active = c_idx <= step
+            is_out = c_idx == 5
+            nv = _norm_vals(cols_vals[c_idx], is_prob=is_out)
+            size_val = 34 if is_out else (15 if c_idx >= 2 else 12)
+            traces.append(
+                go.Scatter(
+                    x=[xs_cols[c_idx]] * len(cols_y[c_idx]),
+                    y=cols_y[c_idx].tolist(),
+                    mode="markers+text" if is_out else "markers",
+                    marker=dict(
+                        size=size_val,
+                        color=_node_colors(nv, active, is_output=is_out),
+                        line=dict(color="#1E293B" if active else "#94A3B8", width=1.6 if is_out else 1.0),
+                    ),
+                    text=[f"P={prob:.2f}"] if is_out else None,
+                    textposition="bottom center" if is_out else None,
+                    hoverinfo="text",
+                    hovertext=col_hovers[c_idx],
+                    showlegend=False,
+                )
+            )
+        return traces
+
+    initial_traces = _build_traces_for_step(5)
+    frames = [
+        go.Frame(
+            name=f"step{s}",
+            data=_build_traces_for_step(s),
+            layout=go.Layout(title=dict(text=stage_titles[s])),
+        )
+        for s in range(6)
+    ]
+
+    fig = go.Figure(data=initial_traces, frames=frames)
+    col_labels = ["16 Entradas", "Z-score", "Linear 16→64", "Bloque Res. 1", "Bloque Res. 2", "Logit → P(μ)"]
+    annotations = [
+        dict(x=xs_cols[i], y=-0.10, text=f"<b>{lbl}</b>", showarrow=False, font=dict(size=10.5, color=PRIMARY_BLUE))
+        for i, lbl in enumerate(col_labels)
+    ]
+    if geo_name:
+        annotations.append(
+            dict(x=0.0, y=1.18, text=f"Evento de test · Geometría: {geo_name} · Tipo: {sub_name}", showarrow=False, xanchor="left", font=dict(size=10, color="#475569"))
+        )
+
+    fig.update_layout(
+        title=dict(text=stage_titles[5], x=0.0, xanchor="left", y=0.97, font=dict(size=13.5, color=PRIMARY_BLUE)),
+        xaxis=dict(visible=False, range=[-0.55, 8.45]),
+        yaxis=dict(visible=False, range=[-0.22, 1.24]),
+        height=490,
+        template="plotly_white",
+        margin=dict(l=20, r=20, t=72, b=76),
+        annotations=annotations,
+        updatemenus=[
+            dict(
+                type="buttons",
+                direction="left",
+                x=0.0,
+                y=-0.16,
+                showactive=False,
+                buttons=[
+                    dict(
+                        label="Reproducir",
+                        method="animate",
+                        args=[None, dict(frame=dict(duration=950, redraw=True), fromcurrent=True, transition=dict(duration=250))],
+                    ),
+                    dict(
+                        label="Pausa",
+                        method="animate",
+                        args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")],
+                    ),
+                ],
+            )
+        ],
+        sliders=[
+            dict(
+                active=5,
+                x=0.22,
+                len=0.76,
+                y=-0.13,
+                steps=[
+                    dict(
+                        method="animate",
+                        label=f"P{s + 1}",
+                        args=[[f"step{s}"], dict(frame=dict(duration=400, redraw=True), mode="immediate")],
+                    )
+                    for s in range(6)
+                ],
+            )
+        ],
+    )
+    return fig
+
+
+def make_ml_per_geometry_figure(report: dict[str, Any]) -> go.Figure:
+    """Compara ROC-AUC por geometría entre Residual DNN, GBDT, cortes clásicos y LOGO."""
+    per_g = report.get("per_geometry_metrics", {})
+    logo = report.get("logo_generalization", {})
+    geoms = list(per_g.keys())
+    labels = [SHAPE_LABELS.get(g, g) for g in geoms]
+
+    fig = go.Figure()
+    for key, name, color in [
+        ("residual_dnn", "PyTorch Residual DNN", ACCENT_BLUE),
+        ("gbdt", "GBDT", ACCENT_TEAL),
+        ("classical_cuts", "Cortes clásicos", ACCENT_AMBER),
+    ]:
+        vals = [float(per_g[g].get(key, {}).get("roc_auc", 0.0)) for g in geoms]
+        fig.add_trace(go.Bar(x=labels, y=vals, name=name, marker_color=color))
+
+    if logo:
+        logo_vals = [float(logo.get(g, {}).get("roc_auc", 0.0)) for g in geoms]
+        fig.add_trace(go.Bar(x=labels, y=logo_vals, name="LOGO (forma nunca vista)", marker_color="#7C3AED"))
+
+    layout = _base_layout(
+        "Desempeño por geometría de centellador (ROC-AUC en test)",
+        xaxis_title="",
+        yaxis_title="ROC-AUC",
+        height=440,
+    )
+    layout["barmode"] = "group"
+    layout["yaxis"]["range"] = [0.5, 1.02]
+    fig.update_layout(**layout)
+    return fig

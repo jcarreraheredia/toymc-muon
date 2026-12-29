@@ -21,7 +21,9 @@ from muontoy.ui_plots import (
     make_exposure_figure,
     make_gravimetry_figure,
     make_hit_map_figure,
+    make_ml_architecture_animation_figure,
     make_ml_feature_importance_figure,
+    make_ml_per_geometry_figure,
     make_ml_roc_figure,
     make_ml_score_distribution_figure,
     make_ml_subtype_rejection_figure,
@@ -236,3 +238,37 @@ def test_volcano_3d_map_and_ml_evaluation_figures():
     ]:
         assert isinstance(fig, go.Figure)
         assert len(fig.data) >= 2
+
+
+def test_ml_architecture_animation_and_per_geometry_figures():
+    fake_trace = {
+        "raw_features": [float(i) for i in range(16)],
+        "zscore_features": [0.1 * i - 0.5 for i in range(16)],
+        "proj_activations": [0.2 * i for i in range(12)],
+        "res1_activations": [0.15 * i for i in range(12)],
+        "res2_activations": [0.1 * i for i in range(12)],
+        "res1_delta_norm": 1.25,
+        "res2_delta_norm": 0.95,
+        "logit": 2.1,
+        "temperature": 1.1,
+        "prob": 0.87,
+        "subtype_name": "signal_volcano_muon",
+        "geometry_name": "triangular_bars",
+    }
+    fake_report = {
+        "feature_names": [f"f{i}" for i in range(16)],
+        "architecture_spec": {"threshold": 0.5, "temperature": 1.1},
+        "sample_traces": {"signal": fake_trace, "background": {**fake_trace, "logit": -2.4, "prob": 0.10, "subtype_name": "gamma_compton_em"}},
+        "per_geometry_metrics": {
+            "bars": {"residual_dnn": {"roc_auc": 0.97}, "gbdt": {"roc_auc": 0.96}, "classical_cuts": {"roc_auc": 0.74}},
+            "triangular_bars": {"residual_dnn": {"roc_auc": 0.98}, "gbdt": {"roc_auc": 0.97}, "classical_cuts": {"roc_auc": 0.75}},
+        },
+        "logo_generalization": {"bars": {"roc_auc": 0.95}, "triangular_bars": {"roc_auc": 0.96}},
+    }
+    for kind in ("signal", "background"):
+        fig_anim = make_ml_architecture_animation_figure(fake_report, kind)
+        assert isinstance(fig_anim, go.Figure)
+        assert len(fig_anim.frames) == 6
+    fig_geo = make_ml_per_geometry_figure(fake_report)
+    assert isinstance(fig_geo, go.Figure)
+    assert len(fig_geo.data) == 4

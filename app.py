@@ -47,7 +47,9 @@ from muontoy.ui_plots import (
     make_exposure_figure,
     make_gravimetry_figure,
     make_hit_map_figure,
+    make_ml_architecture_animation_figure,
     make_ml_feature_importance_figure,
+    make_ml_per_geometry_figure,
     make_ml_roc_figure,
     make_ml_score_distribution_figure,
     make_ml_subtype_rejection_figure,
@@ -1344,9 +1346,70 @@ def _render_ml_eval_panel() -> None:
         )
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
-    t_roc, t_sub, t_imp, t_score = st.tabs(
-        ["Curvas ROC", "Rechazo por subtipo", "Importancia de variables", "Distribución P(muón)"]
+    t_arch, t_geo, t_roc, t_sub, t_imp, t_score = st.tabs(
+        [
+            "Arquitectura (Animada)",
+            "Por Geometría y Validación",
+            "Curvas ROC",
+            "Rechazo por subtipo",
+            "Importancia de variables",
+            "Distribución P(muón)",
+        ]
     )
+    with t_arch:
+        if report.get("sample_traces"):
+            sample_choice = st.radio(
+                "Evento real de test para animar paso a paso:",
+                options=["signal", "background"],
+                horizontal=True,
+                format_func=lambda k: "Muón volcánico real (Señal)" if k == "signal" else "Evento de fondo real (Rechazado)",
+                key="ml_arch_sample_kind",
+            )
+            st.plotly_chart(make_ml_architecture_animation_figure(report, sample_choice), width="stretch")
+            st.caption("Pulsa **Reproducir** o mueve el control deslizante (P1–P6) para observar las activaciones reales capa por capa y las conexiones residuales skip.")
+        else:
+            st.info("Vuelve a entrenar con `scripts/train_ml.py` para registrar activaciones reales capa por capa.")
+        diag_path = PROJECT_ROOT / "docs" / "arquitectura_ml_muontoy.png"
+        if diag_path.exists():
+            with st.expander("Ver y descargar diagrama de arquitectura en alta resolución (PNG 300 DPI)", expanded=False):
+                st.image(str(diag_path), width="stretch")
+                st.download_button(
+                    "Descargar arquitectura_ml_muontoy.png",
+                    diag_path.read_bytes(),
+                    "arquitectura_ml_muontoy.png",
+                    "image/png",
+                    width="stretch",
+                )
+    with t_geo:
+        per_g = report.get("per_geometry_metrics", {})
+        cv = report.get("cv_summary")
+        logo = report.get("logo_generalization", {})
+        if per_g:
+            st.plotly_chart(make_ml_per_geometry_figure(report), width="stretch")
+            g_rows = []
+            for gname, gm in per_g.items():
+                d = gm.get("residual_dnn", {})
+                g = gm.get("gbdt", {})
+                l = logo.get(gname, {})
+                g_rows.append(
+                    {
+                        "Geometría": SHAPE_LABELS.get(gname, gname),
+                        "Test N": d.get("n_test", 0),
+                        "DNN AUC": round(float(d.get("roc_auc", 0.0)), 4),
+                        "GBDT AUC": round(float(g.get("roc_auc", 0.0)), 4),
+                        "DNN Rech@95% [%]": round(100.0 * float(d.get("bkg_rej_at_95_eff", 0.0)), 2),
+                        "LOGO AUC": round(float(l.get("roc_auc", 0.0)), 4) if l else None,
+                    }
+                )
+            st.dataframe(pd.DataFrame(g_rows), hide_index=True, width="stretch")
+        else:
+            st.info("Este reporte corresponde a una sola geometría. Entrena con `--all-geometries` para ver el desglose de las 6 formas.")
+        if cv:
+            st.caption(
+                f"Validación cruzada estratificada ({cv['n_folds']}-fold): "
+                f"**ROC-AUC = {cv['roc_auc_mean']:.4f} ± {cv['roc_auc_std']:.4f}** · "
+                f"**F1 = {cv['f1_mean']:.4f} ± {cv['f1_std']:.4f}**."
+            )
     with t_roc:
         st.plotly_chart(make_ml_roc_figure(report), width="stretch")
     with t_sub:
