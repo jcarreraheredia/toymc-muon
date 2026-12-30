@@ -3,9 +3,12 @@
 A modular, pure-Python Monte Carlo simulator for designing and characterizing **cosmic-ray muon telescopes** based on **plastic scintillators (EJ-200 / BC-408)** and **silicon photomultipliers (SiPMs)**, with specialized physics modules for **volcanic muography** (Cotopaxi & Antisana, Ecuador).
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/pytest-98%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-107%20passed-brightgreen)
+[![Live Demo](https://img.shields.io/badge/Streamlit-Live%20Demo-FF4B4B)](https://toymc-muon.streamlit.app/)
 ![Branch](https://img.shields.io/badge/branch-main%20%3D%20volcano--ml-informational)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
+
+**Live Demo:** [https://toymc-muon.streamlit.app/](https://toymc-muon.streamlit.app/) *(no local install required — read-only Cloud mode)*
 
 ---
 
@@ -90,6 +93,8 @@ python -m pytest -q
 *(Note: `requirements.txt` installs CPU-only PyTorch by default for fast installs and Streamlit Community Cloud compatibility. To enable an NVIDIA GPU locally for retraining, run: `python -m pip install --upgrade --force-reinstall torch --index-url https://download.pytorch.org/whl/cu126`.)*
 
 ### Interactive Web App (Streamlit + Plotly)
+
+**Try it online:** [https://toymc-muon.streamlit.app/](https://toymc-muon.streamlit.app/) (hosted on Streamlit Community Cloud).
 
 A dual-mode interactive web application (`app.py`) lets both newcomers and experienced researchers explore volcanic muography visually:
 

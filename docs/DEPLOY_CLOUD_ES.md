@@ -1,5 +1,7 @@
 # Guía de despliegue en Streamlit Community Cloud (MuonToy v2.0)
 
+**Demo en vivo:** [https://toymc-muon.streamlit.app/](https://toymc-muon.streamlit.app/) (rama `main`, modo público de solo lectura activo)
+
 Esta guía documenta la puesta en marcha pública y gratuita de **MuonToy** (`jcarreraheredia/toymc-muon`) en [Streamlit Community Cloud](https://share.streamlit.io/) sin necesidad de instalar nada localmente.
 
 ---
