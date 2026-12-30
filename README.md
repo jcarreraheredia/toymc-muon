@@ -87,6 +87,8 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 ```
 
+*(Note: `requirements.txt` installs CPU-only PyTorch by default for fast installs and Streamlit Community Cloud compatibility. To enable an NVIDIA GPU locally for retraining, run: `python -m pip install --upgrade --force-reinstall torch --index-url https://download.pytorch.org/whl/cu126`.)*
+
 ### Interactive Web App (Streamlit + Plotly)
 
 A dual-mode interactive web application (`app.py`) lets both newcomers and experienced researchers explore volcanic muography visually:
@@ -216,7 +218,7 @@ toymc-muon/
 ├── results/                        # Curated v2.0 reference runs & index
 │   └── README.md
 ├── scripts/                        # Helper CLI, training & diagram scripts
-├── tests/                          # 105 automated pytest unit/physics/ML/security/cloud tests
+├── tests/                          # 107 automated pytest unit/physics/ML/security/cloud/PDF tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher

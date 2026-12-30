@@ -219,3 +219,11 @@ A chronological engineering log documenting the iterative design, physics modeli
 - **CPU-only PyTorch & Cloud config:** Prepended `--extra-index-url https://download.pytorch.org/whl/cpu` to `requirements.txt` (avoiding the >2.5 GB CUDA wheel OOM on Cloud runners), removed hardcoded `port = 8501`, and enabled `enableXsrfProtection = true` in `.streamlit/config.toml` (keeping `maxUploadSize = 15` MB and omitting `headless = true` so Windows auto-open still works).
 - **Caching & `PUBLIC_MODE` resource guards (`app.py`):** Added `@st.cache_data` helpers (`_run_cached_demo` for the initial 300-event simulation and `_load_json_cached` keyed by `st_mtime_ns` for ML/robustness reports), added public caps (`MAX_SIM_EVENTS=3000`, `MAX_COST_CMP_EVENTS=600`, `ROB_CUSTOM_EVENTS=150`), added a read-only Cloud caption, and updated the bibliography expander label to **52 references**.
 - **Guide & verification tests:** Created `docs/DEPLOY_CLOUD_ES.md` (exact `share.streamlit.io` steps, Python 3.12 via *Advanced settings*, `6.1 MB` repo / `263.8 KB` model assets budget), updated `docs/DEPLOY_WINDOWS_ES.md` and `README.md`, and added `tests/test_cloud_readiness.py` (4 tests, including CPU-only `weights_only=True` and `.pt2` parity checks). Suite: **`105 passed`**.
+
+---
+
+## Phase 18 — Block 7: Regenerate All 4 v2.0 Documentation PDFs & CUDA Quickstart Note (2026-12-29)
+
+- **Updated PDF generators (`generate_documentation_pdfs.py`, `scripts/generate_pdf_proposal.py`, `scripts/generate_executive_report.py`):** Rebuilt all 4 PDFs directly in `docs/` using WinAnsi-safe formatting (zero garbled glyphs, zero emojis) and verified v2.0 numbers (6 geometries, Guan 2015, altitude `0-6,000 m`, `MuonResidualDNN` 20D + Ensemble + `LOGO` + `ROBUSTO` field shift + `.pt2` edge export, Tikhonov 2D inversion, verifiable cost comparator, Streamlit Cloud deploy, **52 verified references**).
+- **Embedded diagram & layout check:** `docs/Guia_Completa_Fisica_Muografia.pdf` (`526 KB`) embeds `docs/arquitectura_ml_muontoy.png`; all 4 PDFs were visually inspected as rendered images (fixed column header wrapping in `Informe_Ejecutivo_Muografia_Lab.pdf`).
+- **Quickstart & tests:** Added optional NVIDIA CUDA reinstall command in `README.md` Quickstart and created `tests/test_pdf_docs.py` (2 tests verifying headers, sizes, and clean regeneration). Suite: **`107 passed`**.
