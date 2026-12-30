@@ -44,21 +44,12 @@ python -m streamlit run app.py --server.address 0.0.0.0 --server.port 8501
 
 ## Opción 3: Despliegue gratuito en la nube (Streamlit Community Cloud)
 
-1. Entra a [https://share.streamlit.io](https://share.streamlit.io) e inicia sesión con GitHub.
-2. Haz clic en **Create app**, elige:
-   - Repositorio: `jcarreraheredia/toymc-muon`
-   - Rama: `main` (o `volcano-ml`, sincronizadas) — o `simple-geometry` si prefieres un despliegue ultraligero sin PyTorch.
-   - Archivo principal: `app.py`
-3. En **Advanced settings**:
-   - Selecciona **Python 3.12** (mejor compatibilidad con ruedas CPU de PyTorch).
-   - Añade la variable de entorno:
-     ```toml
-     MUONTOY_PUBLIC_MODE = "1"
-     ```
-4. **Nota sobre PyTorch en Streamlit Cloud:** en Linux gratuito, `pip install torch` puede descargar la rueda CUDA completa (>2 GB). Si el contenedor se queda sin memoria durante la compilación:
-   - Despliega la rama **`simple-geometry`** (cero PyTorch, carga en menos de 1 minuto), o
-   - Usa un índice CPU explícito (`--extra-index-url https://download.pytorch.org/whl/cpu`) en el entorno de despliegue.
-5. La plataforma detecta automáticamente `/mount/src` y `.streamlit/config.toml` (`maxUploadSize = 15` MB) y activa el modo seguro de solo lectura en disco.
+Consulta la guía dedicada paso a paso en [`docs/DEPLOY_CLOUD_ES.md`](DEPLOY_CLOUD_ES.md). Resumen rápido:
+
+1. Entra a [https://share.streamlit.io/](https://share.streamlit.io/) e inicia sesión con GitHub.
+2. Haz clic en **Create app**, elige `jcarreraheredia/toymc-muon`, rama `main` (o `simple-geometry` si prefieres cero PyTorch) y archivo `app.py`.
+3. En **Advanced settings**, elige **Python 3.12** (Streamlit Cloud ignora `runtime.txt` y `.python-version`) y añade `MUONTOY_PUBLIC_MODE = "1"` en **Secrets**.
+4. `requirements.txt` ya incluye `--extra-index-url https://download.pytorch.org/whl/cpu` en la primera línea para instalar PyTorch CPU-only y evitar errores de memoria en la nube.
 
 ---
 

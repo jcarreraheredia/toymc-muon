@@ -9,5 +9,5 @@ font = "sans serif"
 gatherUsageStats = false
 
 [server]
-port = 8501
 maxUploadSize = 15
+enableXsrfProtection = true

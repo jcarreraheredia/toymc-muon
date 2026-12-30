@@ -103,7 +103,7 @@ A dual-mode interactive web application (`app.py`) lets both newcomers and exper
 python -m streamlit run app.py
 ```
 
-On Windows, double-click **`instalar_windows.bat`** (first-time setup into `.venv`) and then **`iniciar_app.bat`** to open `http://localhost:8501`. See [`docs/DEPLOY_WINDOWS_ES.md`](docs/DEPLOY_WINDOWS_ES.md) for local-network sharing and Streamlit Community Cloud deployment.
+On Windows, double-click **`instalar_windows.bat`** (first-time setup into `.venv`) and then **`iniciar_app.bat`** to open `http://localhost:8501`. See [`docs/DEPLOY_WINDOWS_ES.md`](docs/DEPLOY_WINDOWS_ES.md) for local-network sharing and [`docs/DEPLOY_CLOUD_ES.md`](docs/DEPLOY_CLOUD_ES.md) for one-click deployment on [Streamlit Community Cloud](https://share.streamlit.io/) (`requirements.txt` uses CPU-only PyTorch via `--extra-index-url https://download.pytorch.org/whl/cpu`; select **Python 3.12** in *Advanced settings* and set `MUONTOY_PUBLIC_MODE = "1"`).
 
 ### Ubuntu (20.04 / 22.04 / 24.04 LTS)
 
@@ -183,7 +183,8 @@ toymc-muon/
 ├── docs/                           # PDF manuals, bibliography & Spanish logs
 │   ├── BIBLIOGRAFIA_ES.md          # Verified bibliography (52 references)
 │   ├── BITACORA_ES.md
-│   ├── DEPLOY_WINDOWS_ES.md        # Windows double-click & cloud deploy guide
+│   ├── DEPLOY_CLOUD_ES.md          # Streamlit Community Cloud deployment guide
+│   ├── DEPLOY_WINDOWS_ES.md        # Windows double-click & LAN deploy guide
 │   ├── PRESENTACION_ES.md
 │   ├── INSTRUCCIONES_UBUNTU_ES.md
 │   ├── arquitectura_ml_muontoy.png # 300 DPI ML architecture diagram
@@ -215,7 +216,7 @@ toymc-muon/
 ├── results/                        # Curated v2.0 reference runs & index
 │   └── README.md
 ├── scripts/                        # Helper CLI, training & diagram scripts
-├── tests/                          # 101 automated pytest unit/physics/ML/security tests
+├── tests/                          # 105 automated pytest unit/physics/ML/security/cloud tests
 ├── app.py                          # Interactive Streamlit web application
 ├── generate_documentation_pdfs.py  # Generates physics & cheat-sheet PDFs
 ├── iniciar_app.bat                 # Windows one-click app launcher

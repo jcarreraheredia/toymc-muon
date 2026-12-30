@@ -211,3 +211,11 @@ A chronological engineering log documenting the iterative design, physics modeli
   - `tubes` (56 SiPMs, `4.86 kg`, cast): `$1,847.24`, eff `0.026`, res `10.34°`, DNN AUC `0.9400`.
   - `triangular_bars` (88 SiPMs, `4.32 kg`, extruded): `$2,487.85`, eff `0.026`, res `19.60°`, DNN AUC **`0.9685`** (**Pareto ML**).
 - **UI, CLI, bibliography & tests:** Added `make_cost_pareto_figure()` (`muontoy/ui_plots.py`), **"Costo vs. Rendimiento"** panel with editable RFQ assumptions + CSV export + source traceability table (`app.py`), `python -m muontoy cost-compare` CLI subcommand, 8 newly verified references (`[pladalmau2001]`, `[axani2018cosmicwatch]`, `[axani2025v3x]`, `[vanamelrooij2022blosm]`, `[ambrosi2013muray]`, `[baccani2019mima]`, `[penarodriguez2020mute]`, `[penarodriguez2023sipm]` -> **52 references** total), and `tests/test_economics.py` (3 tests). Suite: **`101 passed`**.
+
+---
+
+## Phase 17 — Block 6: Streamlit Community Cloud Deployment Readiness (2026-12-29)
+
+- **CPU-only PyTorch & Cloud config:** Prepended `--extra-index-url https://download.pytorch.org/whl/cpu` to `requirements.txt` (avoiding the >2.5 GB CUDA wheel OOM on Cloud runners), removed hardcoded `port = 8501`, and enabled `enableXsrfProtection = true` in `.streamlit/config.toml` (keeping `maxUploadSize = 15` MB and omitting `headless = true` so Windows auto-open still works).
+- **Caching & `PUBLIC_MODE` resource guards (`app.py`):** Added `@st.cache_data` helpers (`_run_cached_demo` for the initial 300-event simulation and `_load_json_cached` keyed by `st_mtime_ns` for ML/robustness reports), added public caps (`MAX_SIM_EVENTS=3000`, `MAX_COST_CMP_EVENTS=600`, `ROB_CUSTOM_EVENTS=150`), added a read-only Cloud caption, and updated the bibliography expander label to **52 references**.
+- **Guide & verification tests:** Created `docs/DEPLOY_CLOUD_ES.md` (exact `share.streamlit.io` steps, Python 3.12 via *Advanced settings*, `6.1 MB` repo / `263.8 KB` model assets budget), updated `docs/DEPLOY_WINDOWS_ES.md` and `README.md`, and added `tests/test_cloud_readiness.py` (4 tests, including CPU-only `weights_only=True` and `.pt2` parity checks). Suite: **`105 passed`**.

@@ -26,6 +26,9 @@ PUBLIC_MODE = (
     os.environ.get("MUONTOY_PUBLIC_MODE", "").strip().lower() in {"1", "true", "yes"}
     or Path("/mount/src").exists()
 )
+MAX_SIM_EVENTS = 3000 if PUBLIC_MODE else 10000
+MAX_COST_CMP_EVENTS = 600 if PUBLIC_MODE else 1500
+ROB_CUSTOM_EVENTS = 150 if PUBLIC_MODE else 300
 
 import numpy as np
 import pandas as pd
@@ -338,7 +341,7 @@ def _sync_sidebar_from_config(preset_key: str, cfg: dict[str, Any], include_pres
     kind = str(first.get("kind", "bars")).lower()
     if include_preset:
         st.session_state["sb_preset"] = preset_key
-    st.session_state["sb_n_events"] = int(np.clip(cfg["run"].get("n_events", 400), 100, 10000))
+    st.session_state["sb_n_events"] = int(np.clip(cfg["run"].get("n_events", 400), 100, MAX_SIM_EVENTS))
     st.session_state["sb_layer_gap"] = float(np.clip(_default_layer_gap(cfg), 5.0, 40.0))
     loss = str(cfg.get("energy_loss", {}).get("model", "landau")).lower()
     st.session_state["sb_loss_model"] = loss if loss in ("landau", "gaussian", "constant") else "landau"
@@ -435,6 +438,18 @@ def _get_reference_entry() -> dict[str, Any] | None:
     return None
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
+def _load_json_cached(path_str: str, mtime_ns: int) -> dict[str, Any]:
+    _ = mtime_ns
+    return json.loads(Path(path_str).read_text(encoding="utf-8"))
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _run_cached_demo(cfg_json: str, n_events: int, seed: int) -> dict[str, Any]:
+    cfg = json.loads(cfg_json)
+    return _run_simulation_safe(cfg, n_events=int(n_events), seed=int(seed))
+
+
 def _run_simulation_safe(cfg: dict[str, Any], n_events: int, seed: int) -> dict[str, Any]:
     run_cfg = copy.deepcopy(cfg)
     run_cfg["run"]["n_events"] = int(n_events)
@@ -460,7 +475,8 @@ def _init_session_state(presets: dict[str, dict[str, Any]]) -> None:
         st.session_state["run_history"] = []
     if "last_result" not in st.session_state:
         with st.spinner("Preparando simulación inicial de demostración..."):
-            res = _run_simulation_safe(presets["laboratorio"]["config"], n_events=300, seed=12345)
+            demo_cfg_json = json.dumps(presets["laboratorio"]["config"], sort_keys=True)
+            res = _run_cached_demo(demo_cfg_json, n_events=300, seed=12345)
         _record_run(res, "laboratorio", presets["laboratorio"]["label"], set_as_ref_if_first=True)
 
 
@@ -708,7 +724,7 @@ def _build_lab_sidebar(presets: dict[str, dict[str, Any]]) -> tuple[dict[str, An
     run_clicked = st.sidebar.button("Ejecutar simulación", type="primary", width="stretch")
 
     # Solo 3 controles esenciales visibles
-    n_events = int(st.sidebar.slider("Muones a simular", 100, 10000, step=100, key="sb_n_events"))
+    n_events = int(st.sidebar.slider("Muones a simular", 100, MAX_SIM_EVENTS, step=100, key="sb_n_events"))
     layer_gap = float(
         st.sidebar.slider(
             "Separación entre capas [cm]",
@@ -1460,7 +1476,7 @@ def _render_docs_panel() -> None:
     if bib_md is not None:
         txt = bib_md.read_text(encoding="utf-8")
         d1.download_button("Descargar BIBLIOGRAFIA.md", txt, bib_md.name, "text/markdown", width="stretch")
-        with st.expander("Ver bibliografía completa (38 referencias)", expanded=False):
+        with st.expander("Ver bibliografía completa (52 referencias)", expanded=False):
             st.markdown(txt)
     if bib_tex is not None:
         d2.download_button("Descargar referencias.bib", bib_tex.read_text(encoding="utf-8"), bib_tex.name, "application/x-bibtex", width="stretch")
@@ -1476,7 +1492,7 @@ def _render_ml_eval_panel() -> None:
         )
         return
 
-    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report = _load_json_cached(str(report_path), report_path.stat().st_mtime_ns)
     models = report.get("models", {})
     dnn = models.get("residual_dnn", {})
     gbdt = models.get("gbdt", {})
@@ -1598,7 +1614,7 @@ def _render_ml_eval_panel() -> None:
     with t_rob:
         rob_path = PROJECT_ROOT / "models" / "ml_robustness_report.json"
         if rob_path.exists():
-            rob_rep = json.loads(rob_path.read_text(encoding="utf-8"))
+            rob_rep = _load_json_cached(str(rob_path), rob_path.stat().st_mtime_ns)
             rs = rob_rep.get("robustness_summary", {})
             rk1, rk2, rk3, rk4 = st.columns(4)
             rk1.metric("AUC nominal", f"{rs.get('nominal_auc', 0.0):.4f}", f"F1: {rs.get('nominal_f1', 0.0):.3f}")
@@ -1636,7 +1652,7 @@ def _render_ml_eval_panel() -> None:
             c_pde = sc2.slider("Escala PDE", 0.5, 1.1, 0.85, 0.05, key="rob_c_pde")
             c_tof = sc2.slider("Jitter ToF [ps]", 200.0, 800.0, 450.0, 50.0, key="rob_c_tof")
             c_env = sc3.selectbox("Entorno", options=list(ENVIRONMENTS.keys()), index=0, key="rob_c_env")
-            if st.button("Evaluar estrés personalizado (300 eventos)", key="rob_c_btn", width="stretch"):
+            if st.button(f"Evaluar estrés personalizado ({ROB_CUSTOM_EVENTS} eventos)", key="rob_c_btn", width="stretch"):
                 with st.spinner("Evaluando modelo PyTorch congelado bajo condición extrema..."):
                     c_rep = evaluate_model_under_domain_shift(
                         scenarios=[
@@ -1650,7 +1666,7 @@ def _render_ml_eval_panel() -> None:
                                 "environment": c_env,
                             }
                         ],
-                        n_events_per_scenario=300,
+                        n_events_per_scenario=ROB_CUSTOM_EVENTS,
                         seed=77,
                     )
                 st.session_state["rob_custom_result"] = c_rep["scenarios"][0]
@@ -1797,7 +1813,7 @@ def _render_cost_panel(active_cfg: dict[str, Any]) -> None:
     st.divider()
     st.markdown("##### Comparación estandarizada de las 6 geometrías (Pareto)")
     fc1, fc2, fc3 = st.columns([1.4, 1.0, 1.4])
-    n_evt_cmp = fc1.slider("Eventos cósmicos por geometría", 200, 1500, 400, 100, key="cost_cmp_events")
+    n_evt_cmp = fc1.slider("Eventos cósmicos por geometría", 200, MAX_COST_CMP_EVENTS, min(400, MAX_COST_CMP_EVENTS), 100, key="cost_cmp_events")
     inc_lead_cmp = fc2.checkbox("Incluir placa Pb (2 cm)", value=False, key="cost_cmp_lead")
     run_cmp = fc3.button("Ejecutar comparación de las 6 geometrías", type="primary", width="stretch", key="cost_cmp_btn")
 
@@ -1935,6 +1951,8 @@ def main() -> None:
     h1, h2 = st.columns([1.4, 2.2])
     with h1:
         st.markdown("### MuonToy")
+        if PUBLIC_MODE:
+            st.caption("Modo nube (solo lectura): descargas directas activas.")
     with h2:
         mode = st.segmented_control(
             "Modo de la app",

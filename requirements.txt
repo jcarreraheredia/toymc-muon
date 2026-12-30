@@ -1,3 +1,4 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
 numpy>=2.0,<3.0
 pandas>=2.0,<4.0
 matplotlib>=3.8,<4.0
